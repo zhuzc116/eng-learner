@@ -3,6 +3,12 @@ import type { Env } from '../env'
 import { requireAuth } from '../middleware/auth'
 import * as db from '../db'
 
+function buildInviteLink(frontendUrl: string, code: string): string {
+  const url = new URL(frontendUrl)
+  url.searchParams.set('ref', code)
+  return url.toString()
+}
+
 export function inviteRoutes() {
   const app = new Hono<{ Bindings: Env }>()
 
@@ -13,9 +19,16 @@ export function inviteRoutes() {
 
     try {
       const code = await db.getOrCreateInviteCode(c.env.DB, auth.user_id)
-      return c.json({ success: true, data: { invite_code: code } })
+      return c.json({
+        success: true,
+        data: {
+          invite_code: code,
+          invite_link: buildInviteLink(c.env.FRONTEND_URL, code),
+        },
+      })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get invite code: ${e}` })
+      console.error('Failed to get invite code:', e)
+      return c.json({ success: false, error: 'Failed to get invite code' }, 500)
     }
   })
 
@@ -34,10 +47,12 @@ export function inviteRoutes() {
           invite_code: inviteCode,
           invite_count: inviteCount,
           bonus_quota: bonusQuota,
+          bonus_per_invite: db.INVITE_BONUS_QUOTA,
         },
       })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get invite stats: ${e}` })
+      console.error('Failed to get invite stats:', e)
+      return c.json({ success: false, error: 'Failed to get invite stats' }, 500)
     }
   })
 

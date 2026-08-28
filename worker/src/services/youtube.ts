@@ -20,13 +20,32 @@ interface Subtitle {
 // ─── URL parsing ───
 
 export function extractVideoId(url: string): string | null {
-  if (url.includes('youtu.be/')) {
-    return url.split('youtu.be/')[1]?.split(/[?&]/)[0] ?? null
+  const value = url.trim()
+  const isVideoId = (candidate: string | null | undefined): candidate is string =>
+    typeof candidate === 'string' && /^[A-Za-z0-9_-]{11}$/.test(candidate)
+
+  if (isVideoId(value)) return value
+
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+
+    const host = parsed.hostname.toLowerCase()
+    let candidate: string | null | undefined
+    if (host === 'youtu.be') {
+      candidate = parsed.pathname.split('/').filter(Boolean)[0]
+    } else if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      candidate = parsed.searchParams.get('v')
+      if (!candidate) {
+        const segments = parsed.pathname.split('/').filter(Boolean)
+        if (['shorts', 'embed', 'live'].includes(segments[0])) candidate = segments[1]
+      }
+    }
+
+    return isVideoId(candidate) ? candidate : null
+  } catch {
+    return null
   }
-  if (url.includes('v=')) {
-    return url.split('v=')[1]?.split(/[&#]/)[0] ?? null
-  }
-  return null
 }
 
 // ─── Supadata API ───
@@ -61,8 +80,7 @@ async function fetchVideoInfoSupadata(videoId: string, apiKey: string): Promise<
     video_id: videoId,
     title: data.title ?? 'Unknown',
     duration: data.duration ?? 0,
-    thumbnail:
-      data.thumbnail ?? `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
+    thumbnail: data.thumbnail ?? `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
   }
 }
 
@@ -105,11 +123,7 @@ interface ApifyVideoResponse {
 function parseDurationString(duration: string): number {
   const parts = duration.split(':')
   if (parts.length === 3) {
-    return (
-      parseFloat(parts[0]) * 3600 +
-      parseFloat(parts[1]) * 60 +
-      parseFloat(parts[2])
-    )
+    return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2])
   }
   if (parts.length === 2) {
     return parseFloat(parts[0]) * 60 + parseFloat(parts[1])
@@ -137,8 +151,7 @@ async function fetchVideoInfoApify(videoId: string, apiToken: string): Promise<V
     video_id: video.id ?? videoId,
     title: video.title ?? 'Unknown',
     duration: video.duration ? parseDurationString(video.duration) : 0,
-    thumbnail:
-      video.thumbnailUrl ?? `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
+    thumbnail: video.thumbnailUrl ?? `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
   }
 }
 
@@ -228,10 +241,7 @@ function parseTimestamp(ts: string): number {
 
 // ─── Public API ───
 
-export async function fetchVideoInfo(
-  videoId: string,
-  env: Env,
-): Promise<VideoInfo> {
+export async function fetchVideoInfo(videoId: string, env: Env): Promise<VideoInfo> {
   // Try Supadata first (fast, reliable)
   if (env.SUPADATA_API_KEY) {
     try {
@@ -253,11 +263,7 @@ export async function fetchVideoInfo(
   throw new Error('Failed to fetch video info from all sources')
 }
 
-export async function fetchSubtitles(
-  videoId: string,
-  lang: string,
-  env: Env,
-): Promise<Subtitle[]> {
+export async function fetchSubtitles(videoId: string, lang: string, env: Env): Promise<Subtitle[]> {
   // Try Supadata first
   if (env.SUPADATA_API_KEY) {
     try {

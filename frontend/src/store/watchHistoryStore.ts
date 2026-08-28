@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import * as api from '../api/client';
+import { useAuthStore } from './authStore';
 
 export interface WatchHistoryItem {
   videoId: string;
@@ -37,7 +38,9 @@ export const useWatchHistoryStore = create<WatchHistoryState>()(
           return { history: newHistory };
         });
 
-        // Sync to server (fire and forget)
+        // Anonymous history intentionally stays in this browser only.
+        if (!useAuthStore.getState().isAuthenticated) return;
+
         try {
           await api.addWatchHistory({
             video_id: item.videoId,
@@ -55,7 +58,8 @@ export const useWatchHistoryStore = create<WatchHistoryState>()(
           history: state.history.filter(h => h.videoId !== videoId),
         }));
 
-        // Sync to server
+        if (!useAuthStore.getState().isAuthenticated) return;
+
         try {
           await api.deleteWatchHistoryItem(videoId);
         } catch (e) {
@@ -66,6 +70,8 @@ export const useWatchHistoryStore = create<WatchHistoryState>()(
       clearHistory: async () => {
         set({ history: [] });
 
+        if (!useAuthStore.getState().isAuthenticated) return;
+
         try {
           await api.clearWatchHistory();
         } catch (e) {
@@ -74,6 +80,8 @@ export const useWatchHistoryStore = create<WatchHistoryState>()(
       },
 
       syncFromServer: async () => {
+        if (!useAuthStore.getState().isAuthenticated) return;
+
         set({ isLoading: true });
         try {
           const serverHistory = await api.getWatchHistory();

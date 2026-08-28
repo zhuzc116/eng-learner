@@ -205,6 +205,7 @@ const initialState = {
 
 // Track pending translation to avoid duplicate requests
 let pendingTranslation = false;
+let automaticTranslationPaused = false;
 
 export const useVideoStore = create<VideoState>((set, get) => ({
   ...initialState,
@@ -218,6 +219,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       maxPlayedIndex: -1,
     });
     pendingTranslation = false;
+    automaticTranslationPaused = false;
 
     try {
       // If we have a cached video ID, check cache first before making any API calls
@@ -348,6 +350,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       maxPlayedIndex: -1,
     });
     pendingTranslation = false;
+    automaticTranslationPaused = false;
 
     // Start translating first batch
     requestTranslationBatch(0);
@@ -425,6 +428,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
 
   reset: () => {
     pendingTranslation = false;
+    automaticTranslationPaused = false;
     set({ ...initialState, translations: new Map(), vocabSeenWords: new Set() });
   },
 
@@ -643,6 +647,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     if (batch.length === 0) return;
 
     set({ isTranslating: true });
+    automaticTranslationPaused = false;
 
     try {
       const result = await translateSubtitles(batch);
@@ -655,7 +660,11 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         }
       });
 
-      set({ translations: newTranslations, isTranslating: false });
+      set({
+        translations: newTranslations,
+        translatedUpTo: Math.max(get().translatedUpTo, ...indices),
+        isTranslating: false,
+      });
 
       // Update cache
       const transObj: Record<number, string> = {};
@@ -668,6 +677,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       });
     } catch (e) {
       console.error('Retry translation failed:', e);
+      automaticTranslationPaused = true;
       set({ isTranslating: false });
     }
   },
@@ -675,7 +685,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
 
 // Helper function to request translation for a batch
 async function requestTranslationBatch(startIndex: number) {
-  if (pendingTranslation) return;
+  if (pendingTranslation || automaticTranslationPaused) return;
 
   const state = useVideoStore.getState();
   const { subtitlesEn } = state;
@@ -721,6 +731,7 @@ async function requestTranslationBatch(startIndex: number) {
     }
   } catch (e) {
     console.error('Translation batch failed:', e);
+    automaticTranslationPaused = true;
     useVideoStore.setState({ isTranslating: false });
   } finally {
     pendingTranslation = false;
@@ -730,7 +741,11 @@ async function requestTranslationBatch(startIndex: number) {
   // Add a small delay to avoid overwhelming the API
   setTimeout(() => {
     const { activeSubtitleIndex, translatedUpTo, subtitlesEn } = useVideoStore.getState();
-    if (activeSubtitleIndex + TRANSLATION_LOOK_AHEAD > translatedUpTo && translatedUpTo < subtitlesEn.length - 1) {
+    if (
+      !automaticTranslationPaused &&
+      activeSubtitleIndex + TRANSLATION_LOOK_AHEAD > translatedUpTo &&
+      translatedUpTo < subtitlesEn.length - 1
+    ) {
       requestTranslationBatch(translatedUpTo + 1);
     }
   }, 1000);

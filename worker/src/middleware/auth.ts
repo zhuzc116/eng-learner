@@ -15,9 +15,21 @@ interface JwtClaims {
 }
 
 /** Get JWT secret as Uint8Array */
-function getSecret(env: Env): Uint8Array {
-  const secret = env.JWT_SECRET || 'eng-learner-dev-secret-change-in-production'
-  return new TextEncoder().encode(secret)
+let warnedAboutDevelopmentSecret = false
+
+export function getJwtSecret(env: Env): Uint8Array {
+  const configured = env.JWT_SECRET?.trim()
+  if (configured) return new TextEncoder().encode(configured)
+
+  if (env.ENVIRONMENT === 'production') {
+    throw new Error('JWT_SECRET is required in production')
+  }
+
+  if (!warnedAboutDevelopmentSecret) {
+    console.warn('JWT_SECRET is not set; using an insecure development-only secret')
+    warnedAboutDevelopmentSecret = true
+  }
+  return new TextEncoder().encode('eng-learner-local-development-only')
 }
 
 /** Generate a JWT token for a user */
@@ -32,7 +44,7 @@ export async function generateToken(
   },
   env: Env,
 ): Promise<string> {
-  const secret = getSecret(env)
+  const secret = getJwtSecret(env)
   const token = await new jose.SignJWT({
     sub: user.user_id,
     email: user.email,
@@ -52,7 +64,7 @@ export async function generateToken(
 /** Verify and decode a JWT token */
 export async function verifyToken(token: string, env: Env): Promise<AuthUser | null> {
   try {
-    const secret = getSecret(env)
+    const secret = getJwtSecret(env)
     const { payload } = await jose.jwtVerify(token, secret)
     const claims = payload as unknown as JwtClaims
 
@@ -63,6 +75,56 @@ export async function verifyToken(token: string, env: Env): Promise<AuthUser | n
       avatar: claims.avatar,
       provider: claims.provider,
       tier: claims.tier,
+    }
+  } catch {
+    return null
+  }
+}
+
+interface OAuthStateClaims {
+  purpose: 'oauth'
+  nonce: string
+  provider: 'google' | 'github'
+  ref_code?: string
+}
+
+/** Sign short-lived OAuth state so referral data cannot be tampered with. */
+export async function generateOAuthState(
+  nonce: string,
+  provider: OAuthStateClaims['provider'],
+  refCode: string | undefined,
+  env: Env,
+): Promise<string> {
+  return new jose.SignJWT({
+    purpose: 'oauth',
+    nonce,
+    provider,
+    ref_code: refCode,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('10m')
+    .sign(getJwtSecret(env))
+}
+
+/** Verify signed OAuth state. Browser binding is checked against an HttpOnly nonce cookie. */
+export async function verifyOAuthState(state: string, env: Env): Promise<OAuthStateClaims | null> {
+  try {
+    const { payload } = await jose.jwtVerify(state, getJwtSecret(env))
+    if (
+      payload.purpose !== 'oauth' ||
+      typeof payload.nonce !== 'string' ||
+      (payload.provider !== 'google' && payload.provider !== 'github') ||
+      (payload.ref_code !== undefined && typeof payload.ref_code !== 'string')
+    ) {
+      return null
+    }
+
+    return {
+      purpose: 'oauth',
+      nonce: payload.nonce,
+      provider: payload.provider,
+      ref_code: payload.ref_code,
     }
   } catch {
     return null
@@ -92,9 +154,7 @@ export async function getOptionalAuth(
 }
 
 /** Require auth - return 401 if not authenticated */
-export async function requireAuth(
-  c: Context<{ Bindings: Env }>,
-): Promise<AuthUser | Response> {
+export async function requireAuth(c: Context<{ Bindings: Env }>): Promise<AuthUser | Response> {
   const user = await getAuthUser(c)
   if (!user) {
     return c.json({ error: 'Missing or invalid authorization header' }, 401)

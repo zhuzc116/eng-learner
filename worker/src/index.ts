@@ -12,16 +12,56 @@ import { statsRoutes } from './routes/stats'
 import { usageRoutes } from './routes/usage'
 import { inviteRoutes } from './routes/invite'
 import { uploadRoutes } from './routes/upload'
+import { downloadRoutes } from './routes/download'
 
 const app = new Hono<{ Bindings: Env }>()
 
+// Reject obviously oversized requests before parsing them. Cloudflare still
+// enforces its own platform limits when clients omit Content-Length.
+app.use('/api/*', async (c, next) => {
+  const declaredLength = Number(c.req.header('content-length') ?? 0)
+  const maxBytes = c.req.path === '/api/upload/image' ? 6 * 1024 * 1024 : 1024 * 1024
+
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return c.json({ success: false, error: 'Request body is too large' }, 413)
+  }
+
+  await next()
+})
+
 // ─── CORS ───
+function normalizeOrigin(value: string): string | null {
+  try {
+    return new URL(value.trim()).origin
+  } catch {
+    return null
+  }
+}
+
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  const configured = [env.FRONTEND_URL, ...(env.ALLOWED_ORIGINS ?? '').split(',')]
+    .map(normalizeOrigin)
+    .filter((value): value is string => value !== null)
+
+  if (env.ENVIRONMENT !== 'production') {
+    configured.push(
+      'http://localhost:3000',
+      'http://localhost:5173',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:5173',
+    )
+  }
+
+  return configured.includes(origin)
+}
+
 app.use(
   '*',
   cors({
-    origin: ['https://tubemo.com', 'http://localhost:3000'],
+    origin: (origin, c) => (isAllowedOrigin(origin, c.env) ? origin : undefined),
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 86400,
   }),
 )
 
@@ -40,14 +80,13 @@ app.route('/api/stats', statsRoutes())
 app.route('/api/usage', usageRoutes())
 app.route('/api/invite', inviteRoutes())
 app.route('/api/upload', uploadRoutes())
+app.route('/api/download', downloadRoutes())
 
 export default {
   fetch: app.fetch,
-  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
-      cleanExpiredCache(env.DB, 30).then((result) =>
-        console.log('Cache cleanup:', result),
-      ),
+      cleanExpiredCache(env.DB, 30).then((result) => console.log('Cache cleanup:', result)),
     )
   },
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -6,7 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
+} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,38 +14,55 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Button } from '@/components/ui/button';
-import { LogOut, Check, Zap, Gift } from 'lucide-react';
-import { useAuthStore, type User } from '@/store/authStore';
-import { getUsageStatus, getInviteCode, API_BASE, emailRegister, emailLogin, sendVerificationCode, verifyEmail } from '@/api/client';
-import { Mail, ArrowLeft, Loader2 } from 'lucide-react';
+} from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
+import { LogOut, Check, Zap, Gift } from 'lucide-react'
+import { useAuthStore, type User } from '@/store/authStore'
+import {
+  getUsageStatus,
+  getInviteCode,
+  API_BASE,
+  emailRegister,
+  emailLogin,
+  sendVerificationCode,
+  verifyEmail,
+} from '@/api/client'
+import { rememberAuthReturnPath } from '@/lib/authCallback'
+import { Mail, ArrowLeft, Loader2 } from 'lucide-react'
 
 // Dropdown menu for logged-in user
 function UserMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const [usageInfo, setUsageInfo] = useState<{ used: number; limit: number; remaining: number } | null>(null);
-  const [inviteLink, setInviteLink] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [usageInfo, setUsageInfo] = useState<{
+    used: number
+    limit: number
+    remaining: number
+  } | null>(null)
+  const [inviteLink, setInviteLink] = useState('')
+  const [copied, setCopied] = useState(false)
 
   // Fetch usage and invite info on mount
   useEffect(() => {
-    getUsageStatus().then(data => {
-      setUsageInfo(data.video_parse);
-    }).catch(() => {});
+    getUsageStatus()
+      .then((data) => {
+        setUsageInfo(data.video_parse)
+      })
+      .catch(() => {})
 
-    getInviteCode().then(data => {
-      setInviteLink(data.invite_link);
-    }).catch(() => {});
-  }, []);
+    getInviteCode()
+      .then((data) => {
+        setInviteLink(data.invite_link)
+      })
+      .catch(() => {})
+  }, [])
 
   const handleCopyInvite = async () => {
     if (inviteLink) {
-      await navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
+      await navigator.clipboard.writeText(inviteLink)
+      setCopied(true)
       // Reset after delay
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 2000)
     }
-  };
+  }
 
   return (
     <DropdownMenu>
@@ -97,12 +114,8 @@ function UserMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
           ) : (
             <Gift className="mr-2 h-4 w-4 text-emerald-600" />
           )}
-          <span className="flex-1">
-            {copied ? 'Copied!' : 'Invite Friends'}
-          </span>
-          {!copied && (
-            <span className="text-[10px] text-emerald-600 font-medium">+3</span>
-          )}
+          <span className="flex-1">{copied ? 'Copied!' : 'Invite Friends'}</span>
+          {!copied && <span className="text-[10px] text-emerald-600 font-medium">+3</span>}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={onLogout} className="cursor-pointer text-muted-foreground">
@@ -111,7 +124,7 @@ function UserMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
+  )
 }
 
 // Social login icons as SVG components
@@ -134,7 +147,7 @@ const GoogleIcon = () => (
       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
     />
   </svg>
-);
+)
 
 const GitHubIcon = () => (
   <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -144,154 +157,164 @@ const GitHubIcon = () => (
       d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.464-1.11-1.464-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z"
     />
   </svg>
-);
+)
 
 interface AuthDialogProps {
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  showTrigger?: boolean;
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  showTrigger?: boolean
 }
 
-export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = true }: AuthDialogProps = {}) {
-  const [internalOpen, setInternalOpen] = useState(false);
-  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
-  const setIsOpen = onOpenChange || setInternalOpen;
+export function AuthDialog({
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
+}: AuthDialogProps = {}) {
+  const [internalOpen, setInternalOpen] = useState(false)
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen
+  const setIsOpen = onOpenChange || setInternalOpen
 
-  const { user, isAuthenticated, login, logout } = useAuthStore();
+  const { user, isAuthenticated, login, logout } = useAuthStore()
 
   // Email auth state
-  type AuthView = 'main' | 'login' | 'register' | 'verify';
-  const [view, setView] = useState<AuthView>('main');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [resendCountdown, setResendCountdown] = useState(0);
-  const [codeSent, setCodeSent] = useState(false);
+  type AuthView = 'main' | 'login' | 'register' | 'verify'
+  const [view, setView] = useState<AuthView>('main')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [resendCountdown, setResendCountdown] = useState(0)
+  const [codeSent, setCodeSent] = useState(false)
 
   // Countdown timer for resend
   useEffect(() => {
-    if (resendCountdown <= 0) return;
-    const timer = setTimeout(() => setResendCountdown(resendCountdown - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [resendCountdown]);
+    if (resendCountdown <= 0) return
+    const timer = setTimeout(() => setResendCountdown(resendCountdown - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [resendCountdown])
 
   // Reset state when dialog opens/closes
   useEffect(() => {
     if (!isOpen) {
-      setView('main');
-      setEmail('');
-      setPassword('');
-      setName('');
-      setCode('');
-      setError('');
-      setLoading(false);
-      setCodeSent(false);
+      setView('main')
+      setEmail('')
+      setPassword('')
+      setName('')
+      setCode('')
+      setError('')
+      setLoading(false)
+      setCodeSent(false)
     }
-  }, [isOpen]);
+  }, [isOpen])
 
   const handleSocialLogin = (provider: 'google' | 'github') => {
-    localStorage.setItem('auth-return-url', window.location.href);
-    const refCode = localStorage.getItem('invite-ref-code');
+    rememberAuthReturnPath()
+    const refCode = localStorage.getItem('invite-ref-code')
     const url = refCode
       ? `${API_BASE}/auth/${provider}?ref_code=${encodeURIComponent(refCode)}`
-      : `${API_BASE}/auth/${provider}`;
-    window.location.href = url;
-  };
+      : `${API_BASE}/auth/${provider}`
+    window.location.href = url
+  }
 
   const handleEmailLogin = async () => {
-    setError('');
-    setLoading(true);
+    setError('')
+    setLoading(true)
     try {
-      const result = await emailLogin(email, password);
-      await login(result.token);
-      setIsOpen(false);
+      const result = await emailLogin(email, password)
+      await login(result.token)
+      setIsOpen(false)
     } catch (e: any) {
-      const msg = e?.response?.data?.error || e?.message || 'Login failed';
-      const code = e?.response?.data?.code;
+      const msg = e?.response?.data?.error || e?.message || 'Login failed'
+      const code = e?.response?.data?.code
       if (code === 'EMAIL_NOT_VERIFIED') {
-        setView('verify');
-        setResendCountdown(60);
+        setView('verify')
+        setResendCountdown(60)
       }
-      setError(msg);
+      setError(msg)
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleSendCode = async () => {
-    if (!email) return;
-    setError('');
-    setLoading(true);
+    if (!email) return
+    setError('')
+    setLoading(true)
     try {
-      await sendVerificationCode(email);
-      setCodeSent(true);
-      setResendCountdown(60);
+      await sendVerificationCode(email)
+      setCodeSent(true)
+      setResendCountdown(60)
     } catch (e: any) {
-      setError(e?.response?.data?.error || e?.message || 'Failed to send code');
+      setError(e?.response?.data?.error || e?.message || 'Failed to send code')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleEmailRegister = async () => {
-    setError('');
-    setLoading(true);
+    setError('')
+    setLoading(true)
     try {
-      const result = await emailRegister(email, password, name, code);
-      await login(result.token);
-      setIsOpen(false);
+      const refCode = localStorage.getItem('invite-ref-code') || undefined
+      const result = await emailRegister(email, password, name, code, refCode)
+      await login(result.token)
+      localStorage.removeItem('invite-ref-code')
+      setIsOpen(false)
     } catch (e: any) {
-      setError(e?.response?.data?.error || e?.message || 'Registration failed');
+      setError(e?.response?.data?.error || e?.message || 'Registration failed')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleVerifyCode = async () => {
-    setError('');
-    setLoading(true);
+    setError('')
+    setLoading(true)
     try {
-      const result = await verifyEmail(email, code);
-      await login(result.token);
-      setIsOpen(false);
+      const result = await verifyEmail(email, code)
+      await login(result.token)
+      setIsOpen(false)
     } catch (e: any) {
-      setError(e?.response?.data?.error || e?.message || 'Verification failed');
+      setError(e?.response?.data?.error || e?.message || 'Verification failed')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleResendCode = async () => {
-    if (resendCountdown > 0) return;
-    setError('');
+    if (resendCountdown > 0) return
+    setError('')
     try {
-      await sendVerificationCode(email);
-      setResendCountdown(60);
+      await sendVerificationCode(email)
+      setResendCountdown(60)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to resend code');
+      setError(e instanceof Error ? e.message : 'Failed to resend code')
     }
-  };
+  }
 
   const handleLogout = () => {
-    logout();
-  };
+    logout()
+  }
 
   if (isAuthenticated && user && showTrigger) {
-    return <UserMenu user={user} onLogout={handleLogout} />;
+    return <UserMenu user={user} onLogout={handleLogout} />
   }
 
   if (isAuthenticated && !showTrigger) {
-    return null;
+    return null
   }
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       {showTrigger && (
         <DialogTrigger asChild>
-          <Button variant="ghost" size="sm" className="text-sm font-medium text-muted-foreground hover:text-foreground">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-sm font-medium text-muted-foreground hover:text-foreground"
+          >
             Sign In
           </Button>
         </DialogTrigger>
@@ -305,23 +328,37 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
                 <DialogDescription>Unlock more features and sync your progress</DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
-                <Button variant="outline" className="w-full h-11 font-medium" onClick={() => handleSocialLogin('google')}>
+                <Button
+                  variant="outline"
+                  className="w-full h-11 font-medium"
+                  onClick={() => handleSocialLogin('google')}
+                >
                   <GoogleIcon />
                   Continue with Google
                 </Button>
-                <Button variant="outline" className="w-full h-11 font-medium" onClick={() => handleSocialLogin('github')}>
+                <Button
+                  variant="outline"
+                  className="w-full h-11 font-medium"
+                  onClick={() => handleSocialLogin('github')}
+                >
                   <GitHubIcon />
                   Continue with GitHub
                 </Button>
 
                 <div className="relative my-4">
-                  <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t" />
+                  </div>
                   <div className="relative flex justify-center text-xs uppercase">
                     <span className="bg-background px-2 text-muted-foreground">or</span>
                   </div>
                 </div>
 
-                <Button variant="outline" className="w-full h-11 font-medium" onClick={() => setView('login')}>
+                <Button
+                  variant="outline"
+                  className="w-full h-11 font-medium"
+                  onClick={() => setView('login')}
+                >
                   <Mail className="w-5 h-5 mr-2" />
                   Continue with Email
                 </Button>
@@ -352,17 +389,33 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
                   className="w-full h-11 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 />
                 {error && <p className="text-sm text-destructive">{error}</p>}
-                <Button className="w-full h-11" onClick={handleEmailLogin} disabled={loading || !email || !password}>
+                <Button
+                  className="w-full h-11"
+                  onClick={handleEmailLogin}
+                  disabled={loading || !email || !password}
+                >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                   Sign In
                 </Button>
                 <p className="text-center text-sm text-muted-foreground">
                   Don't have an account?{' '}
-                  <button className="text-primary hover:underline font-medium" onClick={() => { setError(''); setView('register'); }}>
+                  <button
+                    className="text-primary hover:underline font-medium"
+                    onClick={() => {
+                      setError('')
+                      setView('register')
+                    }}
+                  >
                     Sign Up
                   </button>
                 </p>
-                <button className="flex items-center text-sm text-muted-foreground hover:text-foreground mx-auto" onClick={() => { setError(''); setView('main'); }}>
+                <button
+                  className="flex items-center text-sm text-muted-foreground hover:text-foreground mx-auto"
+                  onClick={() => {
+                    setError('')
+                    setView('main')
+                  }}
+                >
                   <ArrowLeft className="w-3.5 h-3.5 mr-1" /> Back
                 </button>
               </div>
@@ -418,17 +471,45 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
                   maxLength={6}
                 />
                 {error && <p className="text-sm text-destructive">{error}</p>}
-                <Button className="w-full h-11" onClick={handleEmailRegister} disabled={loading || !email || !password || !name || password.length < 8 || !codeSent || code.length !== 6}>
+                <Button
+                  className="w-full h-11"
+                  onClick={handleEmailRegister}
+                  disabled={
+                    loading ||
+                    !email ||
+                    !password ||
+                    !name ||
+                    password.length < 8 ||
+                    !codeSent ||
+                    code.length !== 6
+                  }
+                >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                   Create Account
                 </Button>
                 <p className="text-center text-sm text-muted-foreground">
                   Already have an account?{' '}
-                  <button className="text-primary hover:underline font-medium" onClick={() => { setError(''); setCodeSent(false); setCode(''); setView('login'); }}>
+                  <button
+                    className="text-primary hover:underline font-medium"
+                    onClick={() => {
+                      setError('')
+                      setCodeSent(false)
+                      setCode('')
+                      setView('login')
+                    }}
+                  >
                     Sign In
                   </button>
                 </p>
-                <button className="flex items-center text-sm text-muted-foreground hover:text-foreground mx-auto" onClick={() => { setError(''); setCodeSent(false); setCode(''); setView('main'); }}>
+                <button
+                  className="flex items-center text-sm text-muted-foreground hover:text-foreground mx-auto"
+                  onClick={() => {
+                    setError('')
+                    setCodeSent(false)
+                    setCode('')
+                    setView('main')
+                  }}
+                >
                   <ArrowLeft className="w-3.5 h-3.5 mr-1" /> Back
                 </button>
               </div>
@@ -452,7 +533,11 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
                   maxLength={6}
                 />
                 {error && <p className="text-sm text-destructive">{error}</p>}
-                <Button className="w-full h-11" onClick={handleVerifyCode} disabled={loading || code.length !== 6}>
+                <Button
+                  className="w-full h-11"
+                  onClick={handleVerifyCode}
+                  disabled={loading || code.length !== 6}
+                >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                   Verify
                 </Button>
@@ -461,7 +546,10 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
                   {resendCountdown > 0 ? (
                     <span className="text-muted-foreground">Resend in {resendCountdown}s</span>
                   ) : (
-                    <button className="text-primary hover:underline font-medium" onClick={handleResendCode}>
+                    <button
+                      className="text-primary hover:underline font-medium"
+                      onClick={handleResendCode}
+                    >
                       Resend
                     </button>
                   )}
@@ -472,5 +560,5 @@ export function AuthDialog({ open: controlledOpen, onOpenChange, showTrigger = t
         </div>
       </DialogContent>
     </Dialog>
-  );
+  )
 }

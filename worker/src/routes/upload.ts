@@ -17,6 +17,7 @@ export function uploadRoutes() {
     const headers = new Headers()
     headers.set('Content-Type', object.httpMetadata?.contentType || 'application/octet-stream')
     headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+    headers.set('X-Content-Type-Options', 'nosniff')
 
     return new Response(object.body, { headers })
   })
@@ -41,9 +42,18 @@ export function uploadRoutes() {
       }
 
       // Validate file type
-      const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-      if (!allowed.includes(file.type)) {
-        return c.json({ success: false, error: 'Invalid file type. Allowed: JPEG, PNG, GIF, WebP' }, 400)
+      const extensionByMime: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/gif': 'gif',
+        'image/webp': 'webp',
+      }
+      const ext = extensionByMime[file.type]
+      if (!ext) {
+        return c.json(
+          { success: false, error: 'Invalid file type. Allowed: JPEG, PNG, GIF, WebP' },
+          400,
+        )
       }
 
       // Validate file size (5MB max)
@@ -53,7 +63,6 @@ export function uploadRoutes() {
       }
 
       // Generate unique key
-      const ext = file.name.split('.').pop() || 'png'
       const key = `uploads/${auth.user_id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`
 
       // Upload to R2

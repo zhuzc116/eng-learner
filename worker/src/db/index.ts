@@ -91,7 +91,17 @@ export async function upsertUser(
         `INSERT INTO users (id, email, name, avatar, provider, tier, invite_code, bonus_quota, invited_by, created_at, last_login_at)
          VALUES (?, ?, ?, ?, ?, 'free', ?, 0, ?, ?, ?)`,
       )
-      .bind(user.id, user.email, user.name, user.avatar, user.provider, inviteCode, refCode ?? null, n, n)
+      .bind(
+        user.id,
+        user.email,
+        user.name,
+        user.avatar,
+        user.provider,
+        inviteCode,
+        refCode ?? null,
+        n,
+        n,
+      )
       .run()
 
     if (refCode) {
@@ -99,10 +109,7 @@ export async function upsertUser(
     }
   }
 
-  await db
-    .prepare('INSERT OR IGNORE INTO user_progress (user_id) VALUES (?)')
-    .bind(user.id)
-    .run()
+  await db.prepare('INSERT OR IGNORE INTO user_progress (user_id) VALUES (?)').bind(user.id).run()
 }
 
 export async function getUser(db: D1Database, userId: string): Promise<DbUser | null> {
@@ -197,11 +204,9 @@ export async function saveVocabulary(
   example?: string,
   sourceVideoId?: string,
   sourceSentence?: string,
-): Promise<number> {
+): Promise<{ id: number; created: boolean }> {
   await db
-    .prepare(
-      'INSERT OR IGNORE INTO vocabulary (word, meaning, level, example) VALUES (?, ?, ?, ?)',
-    )
+    .prepare('INSERT OR IGNORE INTO vocabulary (word, meaning, level, example) VALUES (?, ?, ?, ?)')
     .bind(word, meaning, level, example ?? null)
     .run()
 
@@ -211,6 +216,15 @@ export async function saveVocabulary(
     .first<{ id: number }>()
 
   const vocabId = vocab!.id
+
+  const existing = await db
+    .prepare('SELECT id FROM user_vocabulary WHERE user_id = ? AND vocabulary_id = ?')
+    .bind(userId, vocabId)
+    .first<{ id: number }>()
+
+  // Saving an existing word must not reset its review schedule.
+  if (existing) return { id: vocabId, created: false }
+
   const n = new Date()
   const todayStr = n.toISOString().slice(0, 10)
   const dueAt = new Date(n.getTime() + LEARNING_INTERVALS[0] * 60000)
@@ -221,17 +235,20 @@ export async function saveVocabulary(
   await db
     .prepare(
       `INSERT INTO user_vocabulary (user_id, vocabulary_id, due_date, due_at, interval_minutes, learning_step, source_video_id, source_sentence)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(user_id, vocabulary_id) DO UPDATE SET due_date = ?, due_at = ?, interval_minutes = ?`,
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
     )
     .bind(
-      userId, vocabId, todayStr, dueAt, LEARNING_INTERVALS[0],
-      sourceVideoId ?? null, sourceSentence ?? null,
-      todayStr, dueAt, LEARNING_INTERVALS[0],
+      userId,
+      vocabId,
+      todayStr,
+      dueAt,
+      LEARNING_INTERVALS[0],
+      sourceVideoId ?? null,
+      sourceSentence ?? null,
     )
     .run()
 
-  return vocabId
+  return { id: vocabId, created: true }
 }
 
 export async function getVocabularyList(
@@ -278,7 +295,7 @@ export async function reviewVocabulary(
   userId: string,
   vocabId: number,
   quality: number,
-): Promise<void> {
+): Promise<boolean> {
   const row = await db
     .prepare(
       `SELECT ease_factor, COALESCE(learning_step, 0) as learning_step, interval_days
@@ -287,7 +304,7 @@ export async function reviewVocabulary(
     .bind(vocabId, userId)
     .first<{ ease_factor: number; learning_step: number; interval_days: number }>()
 
-  if (!row) return
+  if (!row) return false
 
   const { ease_factor, learning_step, interval_days } = row
   const n = new Date()
@@ -341,8 +358,20 @@ export async function reviewVocabulary(
            review_count = review_count + 1, last_reviewed_at = ?
        WHERE vocabulary_id = ? AND user_id = ?`,
     )
-    .bind(newEase, newIntervalDays, newIntervalMinutes, dueDate, dueAt, newLearningStep, now(), vocabId, userId)
+    .bind(
+      newEase,
+      newIntervalDays,
+      newIntervalMinutes,
+      dueDate,
+      dueAt,
+      newLearningStep,
+      now(),
+      vocabId,
+      userId,
+    )
     .run()
+
+  return true
 }
 
 export async function deleteVocabulary(
@@ -389,19 +418,45 @@ export interface DbNote {
   created_at: string
 }
 
-export async function saveNote(db: D1Database, note: DbNote): Promise<void> {
-  await db
+export async function saveNote(db: D1Database, note: DbNote): Promise<boolean> {
+  const result = await db
     .prepare(
       `INSERT INTO notes (id, user_id, video_id, timestamp, english, chinese, note_text, images, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET english = ?, chinese = ?, note_text = ?, images = ?`,
+       ON CONFLICT(id) DO UPDATE SET
+         video_id = excluded.video_id,
+         timestamp = excluded.timestamp,
+         english = excluded.english,
+         chinese = excluded.chinese,
+         note_text = excluded.note_text,
+         images = excluded.images
+       WHERE notes.user_id = excluded.user_id`,
     )
     .bind(
-      note.id, note.user_id, note.video_id, note.timestamp,
-      note.english, note.chinese, note.note_text, note.images, now(),
-      note.english, note.chinese, note.note_text, note.images,
+      note.id,
+      note.user_id,
+      note.video_id,
+      note.timestamp,
+      note.english,
+      note.chinese,
+      note.note_text,
+      note.images,
+      now(),
     )
     .run()
+
+  return (result.meta.changes ?? 0) > 0
+}
+
+export async function getNote(
+  db: D1Database,
+  userId: string,
+  noteId: string,
+): Promise<DbNote | null> {
+  return db
+    .prepare('SELECT * FROM notes WHERE id = ? AND user_id = ?')
+    .bind(noteId, userId)
+    .first<DbNote>()
 }
 
 export async function getNotes(db: D1Database, userId: string): Promise<DbNote[]> {
@@ -418,23 +473,14 @@ export async function getNotesByVideo(
   videoId: string,
 ): Promise<DbNote[]> {
   const { results } = await db
-    .prepare(
-      'SELECT * FROM notes WHERE user_id = ? AND video_id = ? ORDER BY timestamp ASC',
-    )
+    .prepare('SELECT * FROM notes WHERE user_id = ? AND video_id = ? ORDER BY timestamp ASC')
     .bind(userId, videoId)
     .all<DbNote>()
   return results ?? []
 }
 
-export async function deleteNote(
-  db: D1Database,
-  userId: string,
-  noteId: string,
-): Promise<void> {
-  await db
-    .prepare('DELETE FROM notes WHERE id = ? AND user_id = ?')
-    .bind(noteId, userId)
-    .run()
+export async function deleteNote(db: D1Database, userId: string, noteId: string): Promise<void> {
+  await db.prepare('DELETE FROM notes WHERE id = ? AND user_id = ?').bind(noteId, userId).run()
 }
 
 // ════════════════════════════════════════════════════════════
@@ -470,7 +516,9 @@ export async function recordWordLearned(db: D1Database, userId: string): Promise
     .run()
 
   await db
-    .prepare('UPDATE user_progress SET total_words_learned = total_words_learned + 1 WHERE user_id = ?')
+    .prepare(
+      'UPDATE user_progress SET total_words_learned = total_words_learned + 1 WHERE user_id = ?',
+    )
     .bind(userId)
     .run()
 
@@ -496,556 +544,4 @@ export async function recordReview(
     await db
       .prepare(
         `INSERT INTO learning_stats (user_id, date, words_reviewed, incorrect_count)
-         VALUES (?, ?, 1, 1)
-         ON CONFLICT(user_id, date) DO UPDATE SET words_reviewed = words_reviewed + 1, incorrect_count = incorrect_count + 1`,
-      )
-      .bind(userId, t)
-      .run()
-  }
-
-  await db
-    .prepare('UPDATE user_progress SET total_reviews = total_reviews + 1 WHERE user_id = ?')
-    .bind(userId)
-    .run()
-
-  await updateStreak(db, userId, t)
-}
-
-async function updateStreak(db: D1Database, userId: string, todayStr: string): Promise<void> {
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-
-  const row = await db
-    .prepare('SELECT last_study_date FROM user_progress WHERE user_id = ?')
-    .bind(userId)
-    .first<{ last_study_date: string | null }>()
-
-  const lastDate = row?.last_study_date
-
-  if (lastDate === todayStr) {
-    return // Already studied today
-  } else if (lastDate === yesterday) {
-    await db
-      .prepare(
-        `UPDATE user_progress SET
-          current_streak = current_streak + 1,
-          longest_streak = MAX(longest_streak, current_streak + 1),
-          last_study_date = ?
-         WHERE user_id = ?`,
-      )
-      .bind(todayStr, userId)
-      .run()
-  } else {
-    await db
-      .prepare(
-        `UPDATE user_progress SET
-          current_streak = 1,
-          longest_streak = MAX(longest_streak, 1),
-          last_study_date = ?
-         WHERE user_id = ?`,
-      )
-      .bind(todayStr, userId)
-      .run()
-  }
-}
-
-export async function getDailyStats(
-  db: D1Database,
-  userId: string,
-  days: number,
-): Promise<DbDailyStats[]> {
-  const startDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
-  const { results } = await db
-    .prepare(
-      `SELECT date, words_learned, words_reviewed, correct_count, incorrect_count, study_time_minutes
-       FROM learning_stats WHERE user_id = ? AND date >= ? ORDER BY date DESC`,
-    )
-    .bind(userId, startDate)
-    .all<DbDailyStats>()
-  return results ?? []
-}
-
-export async function getUserProgress(db: D1Database, userId: string): Promise<DbUserProgress> {
-  await db
-    .prepare('INSERT OR IGNORE INTO user_progress (user_id) VALUES (?)')
-    .bind(userId)
-    .run()
-
-  const row = await db
-    .prepare(
-      'SELECT total_words_learned, total_reviews, current_streak, longest_streak, last_study_date FROM user_progress WHERE user_id = ?',
-    )
-    .bind(userId)
-    .first<DbUserProgress>()
-
-  return (
-    row ?? {
-      total_words_learned: 0,
-      total_reviews: 0,
-      current_streak: 0,
-      longest_streak: 0,
-      last_study_date: null,
-    }
-  )
-}
-
-export async function getTodayStats(db: D1Database, userId: string): Promise<DbDailyStats> {
-  const t = today()
-  const row = await db
-    .prepare(
-      'SELECT date, words_learned, words_reviewed, correct_count, incorrect_count, study_time_minutes FROM learning_stats WHERE user_id = ? AND date = ?',
-    )
-    .bind(userId, t)
-    .first<DbDailyStats>()
-
-  return (
-    row ?? {
-      date: t,
-      words_learned: 0,
-      words_reviewed: 0,
-      correct_count: 0,
-      incorrect_count: 0,
-      study_time_minutes: 0,
-    }
-  )
-}
-
-export async function getOverviewStats(
-  db: D1Database,
-  userId: string,
-): Promise<{
-  total_words: number
-  mastered_words: number
-  total_notes: number
-  total_videos_watched: number
-  total_study_days: number
-}> {
-  const totalWords = await db
-    .prepare(
-      'SELECT COUNT(*) as c FROM user_vocabulary WHERE user_id = ?',
-    )
-    .bind(userId)
-    .first<{ c: number }>()
-
-  const masteredWords = await db
-    .prepare(
-      'SELECT COUNT(*) as c FROM user_vocabulary WHERE user_id = ? AND memory_level >= 4',
-    )
-    .bind(userId)
-    .first<{ c: number }>()
-
-  const totalNotes = await db
-    .prepare('SELECT COUNT(*) as c FROM notes WHERE user_id = ?')
-    .bind(userId)
-    .first<{ c: number }>()
-
-  const totalVideos = await db
-    .prepare('SELECT COUNT(*) as c FROM watch_history WHERE user_id = ?')
-    .bind(userId)
-    .first<{ c: number }>()
-
-  const studyDays = await db
-    .prepare('SELECT COUNT(*) as c FROM learning_stats WHERE user_id = ?')
-    .bind(userId)
-    .first<{ c: number }>()
-
-  return {
-    total_words: totalWords?.c ?? 0,
-    mastered_words: masteredWords?.c ?? 0,
-    total_notes: totalNotes?.c ?? 0,
-    total_videos_watched: totalVideos?.c ?? 0,
-    total_study_days: studyDays?.c ?? 0,
-  }
-}
-
-export async function getMemoryDistribution(
-  db: D1Database,
-  userId: string,
-): Promise<{ level: number; count: number }[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT memory_level as level, COUNT(*) as count
-       FROM user_vocabulary WHERE user_id = ?
-       GROUP BY memory_level ORDER BY memory_level`,
-    )
-    .bind(userId)
-    .all<{ level: number; count: number }>()
-  return results ?? []
-}
-
-// ════════════════════════════════════════════════════════════
-// Watch History Functions
-// ════════════════════════════════════════════════════════════
-
-export interface DbWatchHistoryItem {
-  video_id: string
-  title: string
-  thumbnail: string
-  watched_at: string
-}
-
-export async function addWatchHistory(
-  db: D1Database,
-  userId: string,
-  videoId: string,
-  title: string,
-  thumbnail: string,
-): Promise<void> {
-  const n = now()
-  await db
-    .prepare(
-      `INSERT INTO watch_history (user_id, video_id, title, thumbnail, watched_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, video_id) DO UPDATE SET title = ?, thumbnail = ?, watched_at = ?`,
-    )
-    .bind(userId, videoId, title, thumbnail, n, title, thumbnail, n)
-    .run()
-}
-
-export async function getWatchHistory(
-  db: D1Database,
-  userId: string,
-  limit: number,
-): Promise<DbWatchHistoryItem[]> {
-  const { results } = await db
-    .prepare(
-      'SELECT video_id, title, thumbnail, watched_at FROM watch_history WHERE user_id = ? ORDER BY watched_at DESC LIMIT ?',
-    )
-    .bind(userId, limit)
-    .all<DbWatchHistoryItem>()
-  return results ?? []
-}
-
-export async function deleteWatchHistory(
-  db: D1Database,
-  userId: string,
-  videoId: string,
-): Promise<void> {
-  await db
-    .prepare('DELETE FROM watch_history WHERE user_id = ? AND video_id = ?')
-    .bind(userId, videoId)
-    .run()
-}
-
-export async function clearWatchHistory(db: D1Database, userId: string): Promise<void> {
-  await db.prepare('DELETE FROM watch_history WHERE user_id = ?').bind(userId).run()
-}
-
-// ════════════════════════════════════════════════════════════
-// Daily Usage / Rate Limiting
-// ════════════════════════════════════════════════════════════
-
-export interface DbDailyUsageStatus {
-  video_parse: { used: number; limit: number; remaining: number; bonus_quota: number }
-  ai_chat: { used: number; limit: number; remaining: number }
-}
-
-export async function getDailyUsage(
-  db: D1Database,
-  userId: string,
-): Promise<DbDailyUsageStatus> {
-  const t = today()
-  const usage = await db
-    .prepare('SELECT video_parse_count, ai_chat_count FROM daily_usage WHERE user_id = ? AND date = ?')
-    .bind(userId, t)
-    .first<{ video_parse_count: number; ai_chat_count: number }>()
-
-  const videoUsed = usage?.video_parse_count ?? 0
-  const aiChatUsed = usage?.ai_chat_count ?? 0
-  const bonusQuota = await getBonusQuota(db, userId)
-  const totalLimit = FREE_DAILY_BASE_LIMIT + bonusQuota
-
-  return {
-    video_parse: {
-      used: videoUsed,
-      limit: totalLimit,
-      remaining: Math.max(totalLimit - videoUsed, 0),
-      bonus_quota: bonusQuota,
-    },
-    ai_chat: {
-      used: aiChatUsed,
-      limit: AI_CHAT_DAILY_LIMIT,
-      remaining: Math.max(AI_CHAT_DAILY_LIMIT - aiChatUsed, 0),
-    },
-  }
-}
-
-export async function checkCanParseVideo(
-  db: D1Database,
-  userId: string,
-  tier: string,
-): Promise<{ allowed: boolean; remaining: number }> {
-  if (tier === 'pro') return { allowed: true, remaining: -1 }
-
-  const t = today()
-  const usage = await db
-    .prepare('SELECT video_parse_count FROM daily_usage WHERE user_id = ? AND date = ?')
-    .bind(userId, t)
-    .first<{ video_parse_count: number }>()
-
-  const used = usage?.video_parse_count ?? 0
-  const bonusQuota = await getBonusQuota(db, userId)
-  const totalLimit = FREE_DAILY_BASE_LIMIT + bonusQuota
-  const remaining = totalLimit - used
-
-  return { allowed: remaining > 0, remaining: remaining - 1 }
-}
-
-export async function incrementVideoParseCount(
-  db: D1Database,
-  userId: string,
-): Promise<number> {
-  const t = today()
-  await db
-    .prepare(
-      `INSERT INTO daily_usage (user_id, date, video_parse_count)
-       VALUES (?, ?, 1)
-       ON CONFLICT(user_id, date) DO UPDATE SET video_parse_count = video_parse_count + 1`,
-    )
-    .bind(userId, t)
-    .run()
-
-  const row = await db
-    .prepare('SELECT video_parse_count FROM daily_usage WHERE user_id = ? AND date = ?')
-    .bind(userId, t)
-    .first<{ video_parse_count: number }>()
-
-  return row?.video_parse_count ?? 1
-}
-
-export async function checkCanAiChat(
-  db: D1Database,
-  userId: string,
-  tier: string,
-): Promise<{ allowed: boolean; remaining: number }> {
-  if (tier === 'pro') return { allowed: true, remaining: -1 }
-
-  const t = today()
-  const usage = await db
-    .prepare('SELECT ai_chat_count FROM daily_usage WHERE user_id = ? AND date = ?')
-    .bind(userId, t)
-    .first<{ ai_chat_count: number }>()
-
-  const used = usage?.ai_chat_count ?? 0
-  const remaining = AI_CHAT_DAILY_LIMIT - used
-  return { allowed: remaining > 0, remaining: remaining - 1 }
-}
-
-export async function incrementAiChatCount(db: D1Database, userId: string): Promise<number> {
-  const t = today()
-  await db
-    .prepare(
-      `INSERT INTO daily_usage (user_id, date, ai_chat_count)
-       VALUES (?, ?, 1)
-       ON CONFLICT(user_id, date) DO UPDATE SET ai_chat_count = ai_chat_count + 1`,
-    )
-    .bind(userId, t)
-    .run()
-
-  const row = await db
-    .prepare('SELECT ai_chat_count FROM daily_usage WHERE user_id = ? AND date = ?')
-    .bind(userId, t)
-    .first<{ ai_chat_count: number }>()
-
-  return row?.ai_chat_count ?? 1
-}
-
-// ════════════════════════════════════════════════════════════
-// AI Content Cache
-// ════════════════════════════════════════════════════════════
-
-export async function getCachedMindmap(
-  db: D1Database,
-  videoId: string,
-): Promise<string | null> {
-  const row = await db
-    .prepare('SELECT markdown FROM video_mindmaps WHERE video_id = ?')
-    .bind(videoId)
-    .first<{ markdown: string }>()
-  return row?.markdown ?? null
-}
-
-export async function saveMindmapCache(
-  db: D1Database,
-  videoId: string,
-  markdown: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO video_mindmaps (video_id, markdown, created_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(video_id) DO UPDATE SET markdown = ?, created_at = ?`,
-    )
-    .bind(videoId, markdown, now(), markdown, now())
-    .run()
-}
-
-export async function getCachedSlides(
-  db: D1Database,
-  videoId: string,
-): Promise<string | null> {
-  const row = await db
-    .prepare('SELECT slides_json FROM video_slides WHERE video_id = ?')
-    .bind(videoId)
-    .first<{ slides_json: string }>()
-  return row?.slides_json ?? null
-}
-
-export async function saveSlidesCache(
-  db: D1Database,
-  videoId: string,
-  slidesJson: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO video_slides (video_id, slides_json, created_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(video_id) DO UPDATE SET slides_json = ?, created_at = ?`,
-    )
-    .bind(videoId, slidesJson, now(), slidesJson, now())
-    .run()
-}
-
-// ════════════════════════════════════════════════════════════
-// Subtitle Cache
-// ════════════════════════════════════════════════════════════
-
-export async function getCachedSubtitles(
-  db: D1Database,
-  videoId: string,
-  lang: string,
-): Promise<string | null> {
-  const row = await db
-    .prepare('SELECT subtitles_json FROM video_subtitles WHERE video_id = ? AND lang = ?')
-    .bind(videoId, lang)
-    .first<{ subtitles_json: string }>()
-  return row?.subtitles_json ?? null
-}
-
-export async function saveSubtitlesCache(
-  db: D1Database,
-  videoId: string,
-  lang: string,
-  subtitlesJson: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO video_subtitles (video_id, lang, subtitles_json, created_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(video_id, lang) DO UPDATE SET subtitles_json = ?, created_at = ?`,
-    )
-    .bind(videoId, lang, subtitlesJson, now(), subtitlesJson, now())
-    .run()
-}
-
-// ════════════════════════════════════════════════════════════
-// Cache Cleanup
-// ════════════════════════════════════════════════════════════
-
-export async function cleanExpiredCache(db: D1Database, days: number = 30): Promise<{ subtitles: number; mindmaps: number; slides: number }> {
-  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-
-  const [s, m, sl] = await Promise.all([
-    db.prepare('DELETE FROM video_subtitles WHERE created_at < ?').bind(cutoff).run(),
-    db.prepare('DELETE FROM video_mindmaps WHERE created_at < ?').bind(cutoff).run(),
-    db.prepare('DELETE FROM video_slides WHERE created_at < ?').bind(cutoff).run(),
-  ])
-
-  return {
-    subtitles: s.meta.changes ?? 0,
-    mindmaps: m.meta.changes ?? 0,
-    slides: sl.meta.changes ?? 0,
-  }
-}
-
-// ════════════════════════════════════════════════════════════
-// Email Auth Functions
-// ════════════════════════════════════════════════════════════
-
-export async function getUserByEmail(db: D1Database, email: string): Promise<DbUser & { password_hash?: string; email_verified?: number } | null> {
-  return db
-    .prepare('SELECT *, COALESCE(bonus_quota, 0) as bonus_quota FROM users WHERE email = ?')
-    .bind(email)
-    .first()
-}
-
-export async function createEmailUser(
-  db: D1Database,
-  email: string,
-  name: string,
-  passwordHash: string,
-  refCode?: string | null,
-): Promise<string> {
-  const n = now()
-  const inviteCode = generateInviteCode()
-  const userId = `email_${crypto.randomUUID()}`
-
-  await db
-    .prepare(
-      `INSERT INTO users (id, email, name, avatar, provider, tier, invite_code, bonus_quota, invited_by, password_hash, email_verified, created_at, last_login_at)
-       VALUES (?, ?, ?, NULL, 'email', 'free', ?, 0, ?, ?, 0, ?, ?)`,
-    )
-    .bind(userId, email, name, inviteCode, refCode ?? null, passwordHash, n, n)
-    .run()
-
-  if (refCode) {
-    await addBonusQuotaByInviteCode(db, refCode, INVITE_BONUS_QUOTA)
-  }
-
-  await db
-    .prepare('INSERT OR IGNORE INTO user_progress (user_id) VALUES (?)')
-    .bind(userId)
-    .run()
-
-  return userId
-}
-
-export async function markEmailVerified(db: D1Database, email: string): Promise<void> {
-  await db
-    .prepare('UPDATE users SET email_verified = 1 WHERE email = ?')
-    .bind(email)
-    .run()
-}
-
-export async function saveVerificationCode(
-  db: D1Database,
-  email: string,
-  code: string,
-  type: 'verify' | 'reset' = 'verify',
-  expiresMinutes: number = 10,
-): Promise<void> {
-  const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000).toISOString()
-  // Invalidate old codes
-  await db
-    .prepare('UPDATE email_verification_codes SET used = 1 WHERE email = ? AND type = ? AND used = 0')
-    .bind(email, type)
-    .run()
-  await db
-    .prepare('INSERT INTO email_verification_codes (email, code, type, expires_at) VALUES (?, ?, ?, ?)')
-    .bind(email, code, type, expiresAt)
-    .run()
-}
-
-export async function verifyCode(
-  db: D1Database,
-  email: string,
-  code: string,
-  type: 'verify' | 'reset' = 'verify',
-): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `SELECT id FROM email_verification_codes
-       WHERE email = ? AND code = ? AND type = ? AND used = 0 AND expires_at > datetime('now')
-       LIMIT 1`,
-    )
-    .bind(email, code, type)
-    .first<{ id: number }>()
-
-  if (!row) return false
-
-  await db
-    .prepare('UPDATE email_verification_codes SET used = 1 WHERE id = ?')
-    .bind(row.id)
-    .run()
-
-  return true
-}
+         V

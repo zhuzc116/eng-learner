@@ -22,10 +22,14 @@ export interface Env {
   // ─── External APIs ───
   SUPADATA_API_KEY: string
   APIFY_API_TOKEN?: string
+  COBALT_API_URL?: string
   RESEND_API_KEY: string
+  EMAIL_FROM: string
 
   // ─── Config ───
   FRONTEND_URL: string
+  /** Comma-separated additional browser origins (for example Vercel previews). */
+  ALLOWED_ORIGINS?: string
   ENVIRONMENT: string
   R2_PUBLIC_URL: string
   R2_BUCKET_NAME?: string

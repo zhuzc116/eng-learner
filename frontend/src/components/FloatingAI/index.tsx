@@ -1,193 +1,185 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
-import {
-  Sparkles,
-  X,
-  Minus,
-  ArrowUp,
-  Loader2,
-  Trash2,
-  Maximize2,
-  Minimize2,
-} from 'lucide-react';
-import { useVideoStore } from '@/stores/videoStore';
-import { useAuthStore } from '@/store/authStore';
-import { askAI, RateLimitError } from '@/api/client';
-import { AuthDialog } from '@/components/AuthDialog';
-
-const FREE_QUESTION_LIMIT = 5;
-const STORAGE_KEY = 'englearner_ai_questions';
+import { useState, useRef, useEffect, useCallback } from 'react'
+import { Sparkles, X, Minus, ArrowUp, Loader2, Trash2, Maximize2, Minimize2 } from 'lucide-react'
+import { useVideoStore } from '@/stores/videoStore'
+import { useAuthStore } from '@/store/authStore'
+import { askAI, RateLimitError } from '@/api/client'
+import { AuthDialog } from '@/components/AuthDialog'
 
 interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
+  id: string
+  role: 'user' | 'assistant'
+  content: string
 }
 
 interface Position {
-  x: number;
-  y: number;
+  x: number
+  y: number
 }
 
 export function FloatingAI() {
-  const { subtitlesEn } = useVideoStore();
-  const { isAuthenticated } = useAuthStore();
+  const { subtitlesEn } = useVideoStore()
+  const { isAuthenticated } = useAuthStore()
 
-  const [isOpen, setIsOpen] = useState(false);
-  const [isMinimized, setIsMinimized] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [inputValue, setInputValue] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [showAuthDialog, setShowAuthDialog] = useState(false);
-  const [questionCount, setQuestionCount] = useState(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? parseInt(saved, 10) : 0;
-  });
+  const [isOpen, setIsOpen] = useState(false)
+  const [isMinimized, setIsMinimized] = useState(false)
+  const [isExpanded, setIsExpanded] = useState(false)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [inputValue, setInputValue] = useState('')
+  const [isLoading, setIsLoading] = useState(false)
+  const [showAuthDialog, setShowAuthDialog] = useState(false)
 
   // Dragging state
-  const [position, setPosition] = useState<Position>({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const dragRef = useRef<{ startX: number; startY: number; initialX: number; initialY: number } | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const chatRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  const remainingQuestions = FREE_QUESTION_LIMIT - questionCount;
-  const isLimitReached = !isAuthenticated && questionCount >= FREE_QUESTION_LIMIT;
+  const [position, setPosition] = useState<Position>({ x: 0, y: 0 })
+  const [isDragging, setIsDragging] = useState(false)
+  const dragRef = useRef<{
+    startX: number
+    startY: number
+    initialX: number
+    initialY: number
+  } | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const chatRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // Calculate bottom-right position
-  const getBottomRightPosition = useCallback((forMinimized = false) => {
-    const padding = 24;
-    if (forMinimized) {
-      // Minimized bar is 200px wide
-      return { x: window.innerWidth - 200 - padding, y: window.innerHeight - 56 };
-    }
-    // Full window
-    const width = isExpanded ? 380 : 280;
-    const height = isExpanded ? 420 : 340;
-    return { x: window.innerWidth - width - padding, y: window.innerHeight - height - padding };
-  }, [isExpanded]);
+  const getBottomRightPosition = useCallback(
+    (forMinimized = false) => {
+      const padding = 24
+      if (forMinimized) {
+        // Minimized bar is 200px wide
+        return { x: window.innerWidth - 200 - padding, y: window.innerHeight - 56 }
+      }
+      // Full window
+      const width = isExpanded ? 380 : 280
+      const height = isExpanded ? 420 : 340
+      return { x: window.innerWidth - width - padding, y: window.innerHeight - height - padding }
+    },
+    [isExpanded],
+  )
 
   // Initialize position to bottom right
   useEffect(() => {
-    setPosition(getBottomRightPosition());
-  }, []);
+    setPosition(getBottomRightPosition())
+  }, [])
 
   // Reset to bottom right when opening or changing expanded state
   useEffect(() => {
     if (isOpen && !isMinimized) {
-      setPosition(getBottomRightPosition(false));
+      setPosition(getBottomRightPosition(false))
     }
-  }, [isOpen, isMinimized, isExpanded, getBottomRightPosition]);
+  }, [isOpen, isMinimized, isExpanded, getBottomRightPosition])
 
   // Auto scroll chat
   useEffect(() => {
     if (chatRef.current) {
-      chatRef.current.scrollTop = chatRef.current.scrollHeight;
+      chatRef.current.scrollTop = chatRef.current.scrollHeight
     }
-  }, [messages, isLoading]);
+  }, [messages, isLoading])
 
   // Focus input when opened
   useEffect(() => {
     if (isOpen && !isMinimized && inputRef.current) {
-      inputRef.current.focus();
+      inputRef.current.focus()
     }
-  }, [isOpen, isMinimized]);
+  }, [isOpen, isMinimized])
 
   // Auto-minimize after 30 seconds of inactivity
   useEffect(() => {
-    if (!isOpen || isMinimized || isLoading) return;
+    if (!isOpen || isMinimized || isLoading) return
 
-    let timer: NodeJS.Timeout;
+    let timer: NodeJS.Timeout
 
     const resetTimer = () => {
-      clearTimeout(timer);
+      clearTimeout(timer)
       timer = setTimeout(() => {
-        setIsOpen(false);
-      }, 30000);
-    };
+        setIsOpen(false)
+      }, 30000)
+    }
 
     // Reset timer on any interaction
-    const handleActivity = () => resetTimer();
+    const handleActivity = () => resetTimer()
 
     // Start the timer
-    resetTimer();
+    resetTimer()
 
     // Listen for activity within the container
-    const container = containerRef.current;
+    const container = containerRef.current
     if (container) {
-      container.addEventListener('mousemove', handleActivity);
-      container.addEventListener('keydown', handleActivity);
-      container.addEventListener('click', handleActivity);
+      container.addEventListener('mousemove', handleActivity)
+      container.addEventListener('keydown', handleActivity)
+      container.addEventListener('click', handleActivity)
     }
 
     return () => {
-      clearTimeout(timer);
+      clearTimeout(timer)
       if (container) {
-        container.removeEventListener('mousemove', handleActivity);
-        container.removeEventListener('keydown', handleActivity);
-        container.removeEventListener('click', handleActivity);
+        container.removeEventListener('mousemove', handleActivity)
+        container.removeEventListener('keydown', handleActivity)
+        container.removeEventListener('click', handleActivity)
       }
-    };
-  }, [isOpen, isMinimized, isLoading]);
+    }
+  }, [isOpen, isMinimized, isLoading])
 
   // Dragging handlers
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button, textarea, input')) return;
-    setIsDragging(true);
-    dragRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      initialX: position.x,
-      initialY: position.y,
-    };
-  }, [position]);
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest('button, textarea, input')) return
+      setIsDragging(true)
+      dragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        initialX: position.x,
+        initialY: position.y,
+      }
+    },
+    [position],
+  )
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging || !dragRef.current) return;
+      if (!isDragging || !dragRef.current) return
 
-      const deltaX = e.clientX - dragRef.current.startX;
-      const deltaY = e.clientY - dragRef.current.startY;
+      const deltaX = e.clientX - dragRef.current.startX
+      const deltaY = e.clientY - dragRef.current.startY
 
-      let newX = dragRef.current.initialX + deltaX;
-      let newY = dragRef.current.initialY + deltaY;
+      let newX = dragRef.current.initialX + deltaX
+      let newY = dragRef.current.initialY + deltaY
 
       // Bounds checking
-      const windowWidth = window.innerWidth;
-      const windowHeight = window.innerHeight;
-      const containerWidth = containerRef.current?.offsetWidth || 380;
-      const containerHeight = containerRef.current?.offsetHeight || 400;
+      const windowWidth = window.innerWidth
+      const windowHeight = window.innerHeight
+      const containerWidth = containerRef.current?.offsetWidth || 380
+      const containerHeight = containerRef.current?.offsetHeight || 400
 
-      newX = Math.max(0, Math.min(newX, windowWidth - containerWidth));
-      newY = Math.max(0, Math.min(newY, windowHeight - containerHeight));
+      newX = Math.max(0, Math.min(newX, windowWidth - containerWidth))
+      newY = Math.max(0, Math.min(newY, windowHeight - containerHeight))
 
-      setPosition({ x: newX, y: newY });
-    };
+      setPosition({ x: newX, y: newY })
+    }
 
     const handleMouseUp = () => {
-      setIsDragging(false);
-      dragRef.current = null;
-    };
+      setIsDragging(false)
+      dragRef.current = null
+    }
 
     if (isDragging) {
-      document.addEventListener('mousemove', handleMouseMove);
-      document.addEventListener('mouseup', handleMouseUp);
+      document.addEventListener('mousemove', handleMouseMove)
+      document.addEventListener('mouseup', handleMouseUp)
     }
 
     return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [isDragging]);
+      document.removeEventListener('mousemove', handleMouseMove)
+      document.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [isDragging])
 
   const handleSubmit = async (questionOverride?: string) => {
-    const question = questionOverride || inputValue.trim();
-    if (!question || isLoading) return;
+    const question = questionOverride || inputValue.trim()
+    if (!question || isLoading) return
 
-    if (!isAuthenticated && questionCount >= FREE_QUESTION_LIMIT) {
-      setShowAuthDialog(true);
-      return;
+    if (!isAuthenticated) {
+      setShowAuthDialog(true)
+      return
     }
 
     // Add user message
@@ -195,60 +187,53 @@ export function FloatingAI() {
       id: crypto.randomUUID(),
       role: 'user',
       content: question,
-    };
-    setMessages(prev => [...prev, userMessage]);
-    setInputValue('');
-    setIsLoading(true);
-
-    // Increment question count
-    if (!isAuthenticated) {
-      const newCount = questionCount + 1;
-      setQuestionCount(newCount);
-      localStorage.setItem(STORAGE_KEY, newCount.toString());
     }
+    setMessages((prev) => [...prev, userMessage])
+    setInputValue('')
+    setIsLoading(true)
 
     // Build context from all subtitles
-    let context = '';
+    let context = ''
     if (subtitlesEn.length > 0) {
       // Always use all subtitles so user can ask about entire video
-      context = subtitlesEn.map(s => s.text).join(' ');
+      context = subtitlesEn.map((s) => s.text).join(' ')
     }
 
     try {
-      const response = await askAI(context || 'No video context available', question);
+      const response = await askAI(context || 'No video context available', question)
       const aiMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'assistant',
         content: response.answer,
-      };
-      setMessages(prev => [...prev, aiMessage]);
+      }
+      setMessages((prev) => [...prev, aiMessage])
     } catch (error) {
-      const isRateLimited = error instanceof RateLimitError;
+      const isRateLimited = error instanceof RateLimitError
       const errorMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'assistant',
         content: isRateLimited
           ? 'Daily AI chat limit reached (20/day). Please try again tomorrow.'
           : 'Sorry, I encountered an error. Please try again.',
-      };
-      setMessages(prev => [...prev, errorMessage]);
+      }
+      setMessages((prev) => [...prev, errorMessage])
     } finally {
-      setIsLoading(false);
+      setIsLoading(false)
       // Re-focus input after response
-      setTimeout(() => inputRef.current?.focus(), 0);
+      setTimeout(() => inputRef.current?.focus(), 0)
     }
-  };
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
+      e.preventDefault()
+      handleSubmit()
     }
-  };
+  }
 
   const handleClearChat = () => {
-    setMessages([]);
-  };
+    setMessages([])
+  }
 
   // Floating button when closed
   if (!isOpen) {
@@ -260,7 +245,7 @@ export function FloatingAI() {
       >
         <Sparkles className="w-4.5 h-4.5 text-foreground/70" />
       </button>
-    );
+    )
   }
 
   // Minimized state with inline input
@@ -282,8 +267,8 @@ export function FloatingAI() {
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && inputValue.trim()) {
-                handleSubmit();
-                setIsMinimized(false);
+                handleSubmit()
+                setIsMinimized(false)
               }
             }}
             placeholder="Ask..."
@@ -292,8 +277,8 @@ export function FloatingAI() {
           {inputValue.trim() ? (
             <button
               onClick={() => {
-                handleSubmit();
-                setIsMinimized(false);
+                handleSubmit()
+                setIsMinimized(false)
               }}
               className="p-1 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
             >
@@ -317,11 +302,11 @@ export function FloatingAI() {
           )}
         </div>
       </div>
-    );
+    )
   }
 
-  const windowWidth = isExpanded ? 380 : 280;
-  const windowHeight = isExpanded ? 420 : 340;
+  const windowWidth = isExpanded ? 380 : 280
+  const windowHeight = isExpanded ? 420 : 340
 
   return (
     <>
@@ -356,12 +341,16 @@ export function FloatingAI() {
               className="p-1 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground"
               title={isExpanded ? 'Shrink' : 'Expand'}
             >
-              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              {isExpanded ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
             </button>
             <button
               onClick={() => {
-                setIsMinimized(true);
-                setPosition(getBottomRightPosition(true));
+                setIsMinimized(true)
+                setPosition(getBottomRightPosition(true))
               }}
               className="p-1 hover:bg-muted rounded transition-colors text-muted-foreground hover:text-foreground"
               title="Minimize"
@@ -378,12 +367,8 @@ export function FloatingAI() {
           </div>
         </div>
 
-
         {/* Chat messages */}
-        <div
-          ref={chatRef}
-          className="flex-1 overflow-y-auto p-3 space-y-2.5"
-        >
+        <div ref={chatRef} className="flex-1 overflow-y-auto p-3 space-y-2.5">
           {messages.length === 0 ? (
             <div className="h-full flex items-center justify-center">
               <p className="text-[11px] text-muted-foreground">Ask anything about the video</p>
@@ -434,17 +419,19 @@ export function FloatingAI() {
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={isLimitReached ? "Sign in to continue..." : "Ask a question..."}
-              disabled={isLoading || isLimitReached}
+              placeholder={
+                isAuthenticated ? 'Ask a question...' : 'Sign in to ask about this video'
+              }
+              disabled={isLoading || !isAuthenticated}
               rows={1}
               className="w-full pl-3 pr-9 py-2 text-xs bg-background border border-border rounded-xl resize-none focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20 disabled:opacity-50 transition-all"
               style={{ minHeight: '36px', maxHeight: '80px' }}
             />
             <button
               onClick={() => handleSubmit()}
-              disabled={!inputValue.trim() || isLoading || isLimitReached}
+              disabled={!inputValue.trim() || isLoading || !isAuthenticated}
               className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center transition-all ${
-                inputValue.trim() && !isLoading && !isLimitReached
+                inputValue.trim() && !isLoading && isAuthenticated
                   ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                   : 'bg-muted text-muted-foreground cursor-not-allowed'
               }`}
@@ -460,13 +447,12 @@ export function FloatingAI() {
           {/* Usage hint */}
           {!isAuthenticated && (
             <p className="text-[9px] text-muted-foreground text-center mt-1.5">
-              {isLimitReached ? (
-                <button onClick={() => setShowAuthDialog(true)} className="text-primary hover:underline">
-                  Sign in for unlimited questions
-                </button>
-              ) : (
-                <span>{remainingQuestions} free question{remainingQuestions !== 1 ? 's' : ''} remaining</span>
-              )}
+              <button
+                onClick={() => setShowAuthDialog(true)}
+                className="text-primary hover:underline"
+              >
+                Sign in to use AI explanations
+              </button>
             </p>
           )}
         </div>
@@ -475,5 +461,5 @@ export function FloatingAI() {
       {/* Auth Dialog */}
       <AuthDialog open={showAuthDialog} onOpenChange={setShowAuthDialog} showTrigger={false} />
     </>
-  );
+  )
 }

@@ -1,177 +1,92 @@
-# TubeMo - AI YouTube 英语学习助手
+# TubeMo Web：YouTube 英语精读
 
-用 AI 看 YouTube 学英语，双语字幕 + 思维导图 + 智能单词本。
+TubeMo 可以把 YouTube 视频变成浏览器里的英语精读课程。当前 Web MVP 保留视频与字幕对应、逐句阅读、点词释义、生词本、笔记、复习、学习统计和可选 AI 功能；用户只需打开网页，不需要安装桌面软件。
 
-[English](./README.md)
+[English](./README.md) · [完整部署说明](./docs/WEB_MVP.md)
 
-## 演示
+## 当前功能
 
-[![TubeMo Demo](https://img.youtube.com/vi/45WgxMtPf3U/maxresdefault.jpg)](https://youtu.be/45WgxMtPf3U)
+- 粘贴 YouTube URL，建立视频与字幕的一一对应；
+- 英语字幕逐句阅读、时间同步和点词释义；
+- 生词收藏、间隔复习、重点笔记和图片；
+- 观看历史、学习记录和统计；
+- 服务端生成翻译、重点、章节、思维导图、幻灯片和 AI 讲解；
+- 邮箱、Google、GitHub 登录（按实际配置启用）；
+- 电脑和手机浏览器响应式界面。
 
-👆 点击观看演示视频
+本仓库不会自动抓取或批量导入 YouTube 视频。
 
-## 功能
+## 推荐架构
 
-- **双语字幕** - 英中实时同步
-- **AI 思维导图** - 一键生成知识脑图
-- **AI 幻灯片** - 自动生成 PPT
-- **智能单词本** - 艾宾浩斯复习
-- **AI 问答** - 视频内容提问
+```text
+浏览器
+  └─ React 18 + TypeScript + Vite + Tailwind + Zustand
+       └─ HTTPS REST API
+            └─ Cloudflare Worker + Hono
+                 ├─ D1：用户、字幕缓存、生词、笔记、历史、学习记录
+                 ├─ R2：笔记图片
+                 ├─ Gemini / Claude / OpenAI：AI 能力
+                 └─ Supadata / Apify：视频信息和字幕
 
-## 架构
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                                   前端                                       │
-│                        (React + TypeScript + Vite)                          │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │  视频播放器   │  │   字幕面板    │  │   思维导图    │  │   单词本      │    │
-│  │ (YouTube API)│  │  (双语字幕)   │  │ (ReactFlow)  │  │  (间隔复习)   │    │
-│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘    │
-│                              │                                              │
-│                      ┌───────┴───────┐                                      │
-│                      │  Zustand Store │                                     │
-│                      │   (状态管理)    │                                     │
-│                      └───────┬───────┘                                      │
-└──────────────────────────────┼──────────────────────────────────────────────┘
-                               │ HTTP/REST
-┌──────────────────────────────┼──────────────────────────────────────────────┐
-│                              ▼                                              │
-│                      ┌───────────────┐                                      │
-│                      │   Axum 路由    │                                      │
-│                      └───────┬───────┘                                      │
-│                              │                                              │
-│  ┌───────────────────────────┼───────────────────────────────┐              │
-│  │                           │                               │              │
-│  ▼                           ▼                               ▼              │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────────────┐          │
-│  │  视频路由     │    │   认证路由    │    │      AI 路由          │          │
-│  │ - 解析       │    │ - 登录       │    │ - 思维导图生成        │          │
-│  │ - 字幕       │    │ - 注册       │    │ - AI 问答            │          │
-│  │ - 转录       │    │ - 会话       │    │ - 幻灯片生成          │          │
-│  └──────┬───────┘    └──────────────┘    └──────────┬───────────┘          │
-│         │                                           │                       │
-│         ▼                                           ▼                       │
-│  ┌──────────────┐                          ┌──────────────────┐             │
-│  │   yt-dlp     │                          │    AI 服务商      │             │
-│  │ (视频下载)    │                          │ ┌──────────────┐ │             │
-│  └──────────────┘                          │ │   Gemini     │ │             │
-│                                            │ ├──────────────┤ │             │
-│                                            │ │   Claude     │ │             │
-│                                            │ ├──────────────┤ │             │
-│                                            │ │   OpenAI     │ │             │
-│                                            │ └──────────────┘ │             │
-│                                            └──────────────────┘             │
-│                              │                                              │
-│                              ▼                                              │
-│                      ┌───────────────┐                                      │
-│                      │  PostgreSQL   │                                      │
-│                      │  - 用户       │                                      │
-│                      │  - 视频       │                                      │
-│                      │  - 单词本     │                                      │
-│                      │  - 笔记       │                                      │
-│                      └───────────────┘                                      │
-│                                                                             │
-│                            后端 (Rust + Axum)                               │
-└─────────────────────────────────────────────────────────────────────────────┘
+生产部署：Vercel 前端 + Cloudflare Worker/D1/R2 后端
+可选旧模块：frontend/src-tauri 桌面壳、backend Rust/Axum 媒体服务
 ```
 
-## 技术栈
+Rust、PostgreSQL、`yt-dlp` 和 `ffmpeg` 不再是 Web MVP 的运行前提，但相关旧代码仍保留，方便以后需要独立媒体转码服务时复用。
 
-| 后端 | 前端 |
-|------|------|
-| Rust + Axum | React + TypeScript |
-| PostgreSQL | TailwindCSS + shadcn/ui |
-| Gemini/Claude/OpenAI | Zustand |
-| yt-dlp | ReactFlow |
+## 本地启动
 
-## 快速开始
-
-### 环境要求
-
-- Rust 1.75+
-- Node.js 18+
-- PostgreSQL 14+
-- yt-dlp
-
-### 1. 安装依赖
+需要 Node.js 20+ 和 pnpm 9+：
 
 ```bash
-# macOS
-brew install yt-dlp postgresql
-
-# Linux (Ubuntu/Debian)
-sudo apt install yt-dlp postgresql
+pnpm install
+cp .env.example worker/.dev.vars
+cp frontend/.env.example frontend/.env.local
+pnpm --filter worker db:migrate:local
 ```
 
-### 2. 配置
+在 `worker/.dev.vars` 中填写服务端 Key 和 `JWT_SECRET`。本地 `frontend/.env.local` 的 `VITE_API_URL` 保持为空，让 Vite 把 `/api` 代理到本地 Worker。
+
+分别启动：
 
 ```bash
-# 创建数据库
-createdb eng_learner
-
-# 配置后端
-cd backend
-cp .env.example .env
-# 编辑 .env，填入你的 API Key
+pnpm dev:api
 ```
-
-### 3. 启动
 
 ```bash
-# 后端 (终端 1)
-cd backend && cargo run
-
-# 前端 (终端 2)
-cd frontend && npm install && npm run dev
+pnpm dev:web
 ```
 
-打开 http://localhost:3000 开始使用！
+访问 [http://localhost:5173](http://localhost:5173)。
 
-## 环境变量
-
-在 `backend/.env` 中配置：
+## 检查与构建
 
 ```bash
-# 数据库
-DATABASE_URL=postgresql://localhost/eng_learner
-
-# AI 服务商 (选择: gemini, claude, openai)
-AI_PROVIDER=gemini
-
-# API Keys (添加你使用的)
-GEMINI_API_KEY=your_key
-ANTHROPIC_API_KEY=your_key
-OPENAI_API_KEY=your_key
+pnpm check
 ```
 
-## 项目结构
+该命令会执行前后端 TypeScript 检查、单元测试、Vite 生产构建和 Worker dry-run 构建。
 
+## 部署
+
+1. 在 Cloudflare 创建 D1 和 R2，并把自己的 D1 ID 写入 `worker/wrangler.toml`；
+2. 配置 Worker Secrets、应用迁移并部署 Worker；
+3. 在 Vercel 从仓库根目录部署前端；
+4. 在 Vercel 设置公开变量 `VITE_API_URL`、`VITE_SITE_URL`；
+5. 把正式前端 origin 写入 Worker 的 `FRONTEND_URL` 和 `ALLOWED_ORIGINS`；
+6. 如启用登录，再配置 OAuth 回调和已验证的 Resend 发件人。
+
+所有 AI、字幕、OAuth、JWT 和邮件凭据只放 Worker Secrets，不能放进 `VITE_*` 或前端源码。完整命令、变量清单、CORS 与 OAuth 注意事项见 [docs/WEB_MVP.md](./docs/WEB_MVP.md)。
+
+## 目录
+
+```text
+frontend/   浏览器应用（Vercel）
+worker/     Web API（Cloudflare Workers）
+shared/     共享 TypeScript 类型
+backend/    可选旧 Rust 媒体服务
+docs/       Web 部署和运维说明
 ```
-eng-learner/
-├── backend/
-│   ├── src/
-│   │   ├── main.rs          # 入口
-│   │   ├── routes/          # API 路由
-│   │   ├── db/              # 数据库操作
-│   │   ├── ai/              # AI 服务集成
-│   │   └── youtube/         # YouTube 解析
-│   └── Cargo.toml
-├── frontend/
-│   ├── src/
-│   │   ├── App.tsx          # 主应用
-│   │   ├── components/      # React 组件
-│   │   ├── stores/          # Zustand 状态
-│   │   ├── hooks/           # 自定义 Hooks
-│   │   └── api/             # API 客户端
-│   └── package.json
-└── README.md
-```
-
-## 贡献
-
-欢迎贡献！请随时提交 Pull Request。
 
 ## 许可证
 

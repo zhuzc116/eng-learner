@@ -1,7 +1,100 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { Env } from '../env'
-import { generateToken, getAuthUser } from '../middleware/auth'
-import { upsertUser, createEmailUser, getUserByEmail, markEmailVerified, saveVerificationCode, verifyCode, type DbUser } from '../db'
+import {
+  generateOAuthState,
+  generateToken,
+  getAuthUser,
+  verifyOAuthState,
+} from '../middleware/auth'
+import {
+  upsertUser,
+  canSendVerificationCode,
+  createEmailUser,
+  getUserByEmail,
+  markEmailVerified,
+  saveVerificationCode,
+  verifyCode,
+  type DbUser,
+} from '../db'
+
+type AuthContext = Context<{ Bindings: Env }>
+type OAuthProvider = 'google' | 'github'
+
+const OAUTH_NONCE_COOKIE = 'eng_learner_oauth_nonce'
+
+function sanitizeReferralCode(value: string | undefined): string | undefined {
+  const normalized = value?.trim().toUpperCase()
+  return normalized && /^[0-9A-F]{8}$/.test(normalized) ? normalized : undefined
+}
+
+function normalizeEmail(value: string | undefined): string | null {
+  const email = value?.trim().toLowerCase()
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null
+  return email
+}
+
+function oauthCookieOptions(env: Env) {
+  return {
+    httpOnly: true,
+    secure: env.ENVIRONMENT === 'production',
+    sameSite: 'Lax' as const,
+    path: '/api/auth',
+    maxAge: 10 * 60,
+  }
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const encoder = new TextEncoder()
+  const leftBytes = encoder.encode(left)
+  const rightBytes = encoder.encode(right)
+  const length = Math.max(leftBytes.length, rightBytes.length)
+  let mismatch = leftBytes.length ^ rightBytes.length
+
+  for (let index = 0; index < length; index += 1) {
+    mismatch |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0)
+  }
+  return mismatch === 0
+}
+
+async function beginOAuth(c: AuthContext, provider: OAuthProvider): Promise<string> {
+  const nonce = crypto.randomUUID()
+  const refCode = sanitizeReferralCode(c.req.query('ref_code'))
+  const state = await generateOAuthState(nonce, provider, refCode, c.env)
+  setCookie(c, OAUTH_NONCE_COOKIE, nonce, oauthCookieOptions(c.env))
+  return state
+}
+
+async function consumeOAuthState(
+  c: AuthContext,
+  provider: OAuthProvider,
+): Promise<{ valid: true; refCode?: string } | { valid: false }> {
+  const state = c.req.query('state')
+  const cookieNonce = getCookie(c, OAUTH_NONCE_COOKIE)
+  deleteCookie(c, OAUTH_NONCE_COOKIE, { path: '/api/auth' })
+
+  if (!state || !cookieNonce) return { valid: false }
+  const claims = await verifyOAuthState(state, c.env)
+  if (!claims || claims.provider !== provider || !constantTimeEqual(claims.nonce, cookieNonce)) {
+    return { valid: false }
+  }
+
+  return { valid: true, refCode: sanitizeReferralCode(claims.ref_code) }
+}
+
+function frontendErrorUrl(frontendUrl: string, error: string): string {
+  const url = new URL(frontendUrl)
+  url.searchParams.set('error', error)
+  return url.toString()
+}
+
+function frontendAuthSuccessUrl(frontendUrl: string, token: string): string {
+  const url = new URL(frontendUrl)
+  url.searchParams.set('auth', 'success')
+  url.hash = new URLSearchParams({ token }).toString()
+  return url.toString()
+}
 
 // ─── Password hashing utilities (Web Crypto API) ───
 async function hashPassword(password: string): Promise<string> {
@@ -48,6 +141,11 @@ function generateVerifyCode(): string {
 }
 
 async function sendVerificationEmail(email: string, code: string, env: Env): Promise<boolean> {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+    console.error('RESEND_API_KEY and EMAIL_FROM are required to send verification emails')
+    return false
+  }
+
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -55,7 +153,7 @@ async function sendVerificationEmail(email: string, code: string, env: Env): Pro
       Authorization: `Bearer ${env.RESEND_API_KEY}`,
     },
     body: JSON.stringify({
-      from: 'TubeMo <noreply@tubemo.com>',
+      from: env.EMAIL_FROM,
       to: [email],
       subject: 'Your TubeMo verification code',
       html: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px">
@@ -87,26 +185,26 @@ export function authRoutes() {
   })
 
   // ─── Google OAuth redirect ───
-  app.get('/google', (c) => {
+  app.get('/google', async (c) => {
     const clientId = c.env.GOOGLE_CLIENT_ID
     const workerUrl = new URL(c.req.url).origin
     const redirectUri = `${workerUrl}/api/auth/callback/google`
-    const refCode = c.req.query('ref_code') || ''
     const scope = 'openid email profile'
+    const state = await beginOAuth(c, 'google')
 
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&state=${encodeURIComponent(refCode)}`
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&state=${encodeURIComponent(state)}`
     return c.redirect(authUrl)
   })
 
   // ─── GitHub OAuth redirect ───
-  app.get('/github', (c) => {
+  app.get('/github', async (c) => {
     const clientId = c.env.GITHUB_CLIENT_ID
     const workerUrl = new URL(c.req.url).origin
     const redirectUri = `${workerUrl}/api/auth/callback/github`
-    const refCode = c.req.query('ref_code') || ''
     const scope = 'user:email'
+    const state = await beginOAuth(c, 'github')
 
-    const authUrl = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(refCode)}`
+    const authUrl = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(state)}`
     return c.redirect(authUrl)
   })
 
@@ -117,9 +215,10 @@ export function authRoutes() {
     const redirectUri = `${workerUrl}/api/auth/callback/google`
 
     const code = c.req.query('code')
-    const state = c.req.query('state') // ref_code
+    const oauthState = await consumeOAuthState(c, 'google')
 
-    if (!code) return c.redirect(`${frontendUrl}?error=no_code`)
+    if (!code) return c.redirect(frontendErrorUrl(frontendUrl, 'no_code'))
+    if (!oauthState.valid) return c.redirect(frontendErrorUrl(frontendUrl, 'invalid_state'))
 
     try {
       // Exchange code for token
@@ -136,7 +235,7 @@ export function authRoutes() {
       })
 
       const tokenData = (await tokenRes.json()) as { access_token: string }
-      if (!tokenData.access_token) return c.redirect(`${frontendUrl}?error=token_error`)
+      if (!tokenData.access_token) return c.redirect(frontendErrorUrl(frontendUrl, 'token_error'))
 
       // Get user info
       const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -165,8 +264,7 @@ export function authRoutes() {
         last_login_at: null,
       }
 
-      const refCode = state && state.length > 0 ? state : undefined
-      await upsertUser(c.env.DB, user, refCode)
+      await upsertUser(c.env.DB, user, oauthState.refCode)
 
       const token = await generateToken(
         {
@@ -180,25 +278,27 @@ export function authRoutes() {
         c.env,
       )
 
-      return c.redirect(`${frontendUrl}?auth_success=true&token=${encodeURIComponent(token)}`)
+      return c.redirect(frontendAuthSuccessUrl(frontendUrl, token))
     } catch (e) {
       console.error('Google OAuth error:', e)
-      return c.redirect(`${frontendUrl}?error=auth_error`)
+      return c.redirect(frontendErrorUrl(frontendUrl, 'auth_error'))
     }
   })
 
   // ─── GitHub OAuth callback ───
   app.get('/callback/github', async (c) => {
     const frontendUrl = c.env.FRONTEND_URL || 'http://localhost:5173'
+    const workerUrl = new URL(c.req.url).origin
+    const redirectUri = `${workerUrl}/api/auth/callback/github`
 
     const code = c.req.query('code')
-    const state = c.req.query('state')
+    const oauthState = await consumeOAuthState(c, 'github')
 
-    if (!code) return c.redirect(`${frontendUrl}?error=no_code`)
+    if (!code) return c.redirect(frontendErrorUrl(frontendUrl, 'no_code'))
+    if (!oauthState.valid) return c.redirect(frontendErrorUrl(frontendUrl, 'invalid_state'))
 
     try {
       // Exchange code for token
-      console.log('[github-cb] exchanging code for token...')
       const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
         method: 'POST',
         headers: {
@@ -209,15 +309,19 @@ export function authRoutes() {
           code,
           client_id: c.env.GITHUB_CLIENT_ID,
           client_secret: c.env.GITHUB_CLIENT_SECRET,
+          redirect_uri: redirectUri,
         }),
       })
 
-      const tokenData = (await tokenRes.json()) as { access_token: string; error?: string; error_description?: string }
-      if (!tokenData.access_token) {
-        console.error('[github-cb] token exchange failed:', JSON.stringify(tokenData))
-        return c.redirect(`${frontendUrl}?error=token_error`)
+      const tokenData = (await tokenRes.json()) as {
+        access_token: string
+        error?: string
+        error_description?: string
       }
-      console.log('[github-cb] got access_token OK')
+      if (!tokenData.access_token) {
+        console.error('GitHub token exchange failed:', tokenData.error)
+        return c.redirect(frontendErrorUrl(frontendUrl, 'token_error'))
+      }
 
       // Get user info
       const userRes = await fetch('https://api.github.com/user', {
@@ -234,7 +338,6 @@ export function authRoutes() {
         email?: string
         avatar_url?: string
       }
-      console.log('[github-cb] user info:', userInfo.login, userInfo.id)
 
       // Get email if not public
       let email = userInfo.email
@@ -251,10 +354,8 @@ export function authRoutes() {
           verified: boolean
         }[]
         email =
-          emails.find((e) => e.primary && e.verified)?.email ??
-          `${userInfo.login}@github.local`
+          emails.find((e) => e.primary && e.verified)?.email ?? `${userInfo.login}@github.local`
       }
-      console.log('[github-cb] email resolved:', email)
 
       const userId = `github_${userInfo.id}`
       const name = userInfo.name ?? userInfo.login
@@ -272,10 +373,7 @@ export function authRoutes() {
         last_login_at: null,
       }
 
-      const refCode = state && state.length > 0 ? state : undefined
-      console.log('[github-cb] upserting user...')
-      await upsertUser(c.env.DB, user, refCode)
-      console.log('[github-cb] user upserted OK')
+      await upsertUser(c.env.DB, user, oauthState.refCode)
 
       const token = await generateToken(
         {
@@ -288,47 +386,62 @@ export function authRoutes() {
         },
         c.env,
       )
-      console.log('[github-cb] JWT generated, redirecting to frontend')
-
-      return c.redirect(`${frontendUrl}?auth_success=true&token=${encodeURIComponent(token)}`)
+      return c.redirect(frontendAuthSuccessUrl(frontendUrl, token))
     } catch (e) {
       console.error('GitHub OAuth error:', e)
-      return c.redirect(`${frontendUrl}?error=auth_error`)
+      return c.redirect(frontendErrorUrl(frontendUrl, 'auth_error'))
     }
   })
 
   // ─── Email: Register ───
   app.post('/register', async (c) => {
-    const { email, password, name, code } = await c.req.json<{ email: string; password: string; name: string; code: string }>()
+    const { email, password, name, code, ref_code } = await c.req.json<{
+      email: string
+      password: string
+      name: string
+      code: string
+      ref_code?: string
+    }>()
 
-    if (!email || !password || !name || !code) {
-      return c.json({ success: false, error: 'Email, password, name and verification code are required' }, 400)
+    const normalizedEmail = normalizeEmail(email)
+    const normalizedName = name?.trim()
+    if (!normalizedEmail || !password || !normalizedName || !/^\d{6}$/.test(code)) {
+      return c.json(
+        { success: false, error: 'Email, password, name and verification code are required' },
+        400,
+      )
     }
-    if (password.length < 8) {
-      return c.json({ success: false, error: 'Password must be at least 8 characters' }, 400)
+    if (password.length < 8 || password.length > 256 || normalizedName.length > 100) {
+      return c.json(
+        {
+          success: false,
+          error: 'Password must be 8-256 characters and name at most 100 characters',
+        },
+        400,
+      )
     }
 
     // Verify the code first
-    const codeValid = await verifyCode(c.env.DB, email, code, 'verify')
+    const codeValid = await verifyCode(c.env.DB, normalizedEmail, code, 'verify')
     if (!codeValid) {
       return c.json({ success: false, error: 'Invalid or expired verification code' }, 400)
     }
 
     // Check if email already exists
-    const existing = await getUserByEmail(c.env.DB, email)
+    const existing = await getUserByEmail(c.env.DB, normalizedEmail)
     if (existing) {
       return c.json({ success: false, error: 'An account with this email already exists' }, 409)
     }
 
     const passwordHash = await hashPassword(password)
-    const refCode = undefined // Could accept from body if needed
-    await createEmailUser(c.env.DB, email, name, passwordHash, refCode)
+    const refCode = sanitizeReferralCode(ref_code)
+    await createEmailUser(c.env.DB, normalizedEmail, normalizedName, passwordHash, refCode)
 
     // Mark email as verified since code was already validated
-    await markEmailVerified(c.env.DB, email)
+    await markEmailVerified(c.env.DB, normalizedEmail)
 
     // Get user and generate token
-    const user = await getUserByEmail(c.env.DB, email)
+    const user = await getUserByEmail(c.env.DB, normalizedEmail)
     if (!user) {
       return c.json({ success: false, error: 'Failed to create account' }, 500)
     }
@@ -355,11 +468,12 @@ export function authRoutes() {
   app.post('/login', async (c) => {
     const { email, password } = await c.req.json<{ email: string; password: string }>()
 
-    if (!email || !password) {
+    const normalizedEmail = normalizeEmail(email)
+    if (!normalizedEmail || !password || password.length > 256) {
       return c.json({ success: false, error: 'Email and password are required' }, 400)
     }
 
-    const user = await getUserByEmail(c.env.DB, email)
+    const user = await getUserByEmail(c.env.DB, normalizedEmail)
     if (!user || !user.password_hash) {
       return c.json({ success: false, error: 'Invalid email or password' }, 401)
     }
@@ -373,14 +487,22 @@ export function authRoutes() {
     if (!user.email_verified) {
       // Resend verification code
       const code = generateVerifyCode()
-      await saveVerificationCode(c.env.DB, email, code, 'verify')
-      await sendVerificationEmail(email, code, c.env)
-      return c.json({ success: false, error: 'Please verify your email first. A new code has been sent.', code: 'EMAIL_NOT_VERIFIED' }, 403)
+      if (await canSendVerificationCode(c.env.DB, normalizedEmail)) {
+        await saveVerificationCode(c.env.DB, normalizedEmail, code, 'verify')
+        await sendVerificationEmail(normalizedEmail, code, c.env)
+      }
+      return c.json(
+        {
+          success: false,
+          error: 'Please verify your email first. A new code has been sent.',
+          code: 'EMAIL_NOT_VERIFIED',
+        },
+        403,
+      )
     }
 
     // Update last login
-    await c.env.DB
-      .prepare('UPDATE users SET last_login_at = datetime(\'now\') WHERE id = ?')
+    await c.env.DB.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
       .bind(user.id)
       .run()
 
@@ -405,11 +527,15 @@ export function authRoutes() {
   // ─── Email: Send verification code ───
   app.post('/send-code', async (c) => {
     const { email } = await c.req.json<{ email: string }>()
-    if (!email) return c.json({ success: false, error: 'Email is required' }, 400)
+    const normalizedEmail = normalizeEmail(email)
+    if (!normalizedEmail) return c.json({ success: false, error: 'A valid email is required' }, 400)
+    if (!(await canSendVerificationCode(c.env.DB, normalizedEmail))) {
+      return c.json({ success: false, error: 'Please wait before requesting another code' }, 429)
+    }
 
     const code = generateVerifyCode()
-    await saveVerificationCode(c.env.DB, email, code, 'verify')
-    const sent = await sendVerificationEmail(email, code, c.env)
+    await saveVerificationCode(c.env.DB, normalizedEmail, code, 'verify')
+    const sent = await sendVerificationEmail(normalizedEmail, code, c.env)
 
     return c.json({ success: sent, error: sent ? undefined : 'Failed to send email' })
   })
@@ -417,17 +543,20 @@ export function authRoutes() {
   // ─── Email: Verify code ───
   app.post('/verify-email', async (c) => {
     const { email, code } = await c.req.json<{ email: string; code: string }>()
-    if (!email || !code) return c.json({ success: false, error: 'Email and code are required' }, 400)
+    const normalizedEmail = normalizeEmail(email)
+    if (!normalizedEmail || !/^\d{6}$/.test(code)) {
+      return c.json({ success: false, error: 'A valid email and six-digit code are required' }, 400)
+    }
 
-    const valid = await verifyCode(c.env.DB, email, code, 'verify')
+    const valid = await verifyCode(c.env.DB, normalizedEmail, code, 'verify')
     if (!valid) {
       return c.json({ success: false, error: 'Invalid or expired code' }, 400)
     }
 
-    await markEmailVerified(c.env.DB, email)
+    await markEmailVerified(c.env.DB, normalizedEmail)
 
     // Get user and generate token now that email is verified
-    const user = await getUserByEmail(c.env.DB, email)
+    const user = await getUserByEmail(c.env.DB, normalizedEmail)
     if (!user) {
       return c.json({ success: false, error: 'User not found' }, 404)
     }

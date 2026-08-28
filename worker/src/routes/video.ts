@@ -6,23 +6,19 @@ import * as db from '../db'
 
 export function videoRoutes() {
   const app = new Hono<{ Bindings: Env }>()
+  const demoVideoId = 'zxMjOqM7DFs'
 
   // ─── Parse video ───
   app.post('/parse', async (c) => {
     const { user_id, tier, isLoggedIn } = await getOptionalAuth(c)
     const { url } = await c.req.json<{ url: string }>()
 
-    if (!url?.includes('youtube.com') && !url?.includes('youtu.be')) {
-      return c.json({ success: false, error: 'Invalid YouTube URL' })
-    }
-
-    const videoId = extractVideoId(url.trim())
+    const videoId = typeof url === 'string' ? extractVideoId(url) : null
     if (!videoId) {
-      return c.json({ success: false, error: 'Could not extract video ID' })
+      return c.json({ success: false, error: 'A valid YouTube URL or video ID is required' }, 400)
     }
 
-    const DEMO_VIDEO_ID = 'zxMjOqM7DFs'
-    const isDemo = videoId === DEMO_VIDEO_ID
+    const isDemo = videoId === demoVideoId
 
     if (!isDemo && !isLoggedIn) {
       return c.json({
@@ -69,6 +65,15 @@ export function videoRoutes() {
   app.get('/:video_id/subtitles', async (c) => {
     const videoId = c.req.param('video_id')
     const lang = c.req.query('lang') || 'en'
+    const { isLoggedIn } = await getOptionalAuth(c)
+
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || !/^[A-Za-z-]{2,12}$/.test(lang)) {
+      return c.json({ success: false, error: 'Invalid video id or language' }, 400)
+    }
+
+    if (videoId !== demoVideoId && !isLoggedIn) {
+      return c.json({ success: false, error: 'Please sign in to load subtitles.' }, 401)
+    }
 
     // Check D1 cache first
     try {
@@ -88,7 +93,7 @@ export function videoRoutes() {
 
       // Save to cache (fire and forget)
       c.executionCtx.waitUntil(
-        db.saveSubtitlesCache(c.env.DB, videoId, lang, JSON.stringify(subtitles))
+        db.saveSubtitlesCache(c.env.DB, videoId, lang, JSON.stringify(subtitles)),
       )
 
       return c.json({

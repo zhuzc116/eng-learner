@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Env } from '../env'
-import { getOptionalAuth, requireAuth } from '../middleware/auth'
+import { requireAuth } from '../middleware/auth'
 import * as db from '../db'
 
 export function statsRoutes() {
@@ -8,13 +8,15 @@ export function statsRoutes() {
 
   // ─── Today's stats ───
   app.get('/today', async (c) => {
-    const { user_id } = await getOptionalAuth(c)
+    const auth = await requireAuth(c)
+    if (auth instanceof Response) return auth
 
     try {
-      const stats = await db.getTodayStats(c.env.DB, user_id)
+      const stats = await db.getTodayStats(c.env.DB, auth.user_id)
       return c.json({ success: true, data: stats })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get stats: ${e}` })
+      console.error('Failed to get today stats:', e)
+      return c.json({ success: false, error: 'Failed to get stats' }, 500)
     }
   })
 
@@ -23,13 +25,15 @@ export function statsRoutes() {
     const auth = await requireAuth(c)
     if (auth instanceof Response) return auth
 
-    const days = parseInt(c.req.query('days') || '30')
+    const requestedDays = Number.parseInt(c.req.query('days') || '30', 10)
+    const days = Number.isFinite(requestedDays) ? Math.max(1, Math.min(requestedDays, 366)) : 30
 
     try {
       const stats = await db.getDailyStats(c.env.DB, auth.user_id, days)
       return c.json({ success: true, data: stats })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get daily stats: ${e}` })
+      console.error('Failed to get daily stats:', e)
+      return c.json({ success: false, error: 'Failed to get daily stats' }, 500)
     }
   })
 
@@ -42,7 +46,8 @@ export function statsRoutes() {
       const progress = await db.getUserProgress(c.env.DB, auth.user_id)
       return c.json({ success: true, data: progress })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get progress: ${e}` })
+      console.error('Failed to get progress:', e)
+      return c.json({ success: false, error: 'Failed to get progress' }, 500)
     }
   })
 
@@ -52,10 +57,27 @@ export function statsRoutes() {
     if (auth instanceof Response) return auth
 
     try {
-      const overview = await db.getOverviewStats(c.env.DB, auth.user_id)
-      return c.json({ success: true, data: overview })
+      const [today, progress, weeklyStats] = await Promise.all([
+        db.getTodayStats(c.env.DB, auth.user_id),
+        db.getUserProgress(c.env.DB, auth.user_id),
+        db.getDailyStats(c.env.DB, auth.user_id, 7),
+      ])
+      const totalCorrect = weeklyStats.reduce((sum, day) => sum + day.correct_count, 0)
+      const totalReviewed = weeklyStats.reduce((sum, day) => sum + day.words_reviewed, 0)
+      const accuracyRate = totalReviewed > 0 ? (totalCorrect / totalReviewed) * 100 : 0
+
+      return c.json({
+        success: true,
+        data: {
+          today,
+          progress,
+          weekly_stats: weeklyStats,
+          accuracy_rate: accuracyRate,
+        },
+      })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get overview: ${e}` })
+      console.error('Failed to get overview:', e)
+      return c.json({ success: false, error: 'Failed to get overview' }, 500)
     }
   })
 
@@ -68,7 +90,8 @@ export function statsRoutes() {
       const distribution = await db.getMemoryDistribution(c.env.DB, auth.user_id)
       return c.json({ success: true, data: distribution })
     } catch (e) {
-      return c.json({ success: false, error: `Failed to get distribution: ${e}` })
+      console.error('Failed to get memory distribution:', e)
+      return c.json({ success: false, error: 'Failed to get distribution' }, 500)
     }
   })
 

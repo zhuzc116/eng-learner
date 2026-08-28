@@ -1,5 +1,4 @@
-import { initializeApp } from 'firebase/app';
-import { getAnalytics, logEvent, isSupported } from 'firebase/analytics';
+import type { Analytics } from 'firebase/analytics'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -9,35 +8,46 @@ const firebaseConfig = {
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
-};
+}
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+const hasAnalyticsConfig = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId,
+)
 
-// Initialize Analytics (only in browser and if supported)
-let analytics: ReturnType<typeof getAnalytics> | null = null;
+let analytics: Analytics | null = null
+let sendEvent: typeof import('firebase/analytics').logEvent | null = null
 
 export async function initAnalytics() {
-  if (typeof window !== 'undefined' && await isSupported()) {
-    analytics = getAnalytics(app);
-    console.log('Firebase Analytics initialized');
-  }
+  if (!hasAnalyticsConfig || typeof window === 'undefined') return
+
+  const [{ initializeApp }, analyticsModule] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/analytics'),
+  ])
+  if (!(await analyticsModule.isSupported())) return
+
+  const app = initializeApp(firebaseConfig)
+  analytics = analyticsModule.getAnalytics(app)
+  sendEvent = analyticsModule.logEvent
 }
 
 // Track page view
 export function trackPageView(pageName: string, pageLocation?: string) {
-  if (analytics) {
-    logEvent(analytics, 'page_view', {
+  if (analytics && sendEvent) {
+    const safeLocation = new URL(pageLocation || window.location.href)
+    safeLocation.searchParams.delete('token')
+    safeLocation.hash = ''
+    sendEvent(analytics, 'page_view', {
       page_title: pageName,
-      page_location: pageLocation || window.location.href,
-    });
+      page_location: safeLocation.toString(),
+    })
   }
 }
 
 // Track custom event
 export function trackEvent(eventName: string, params?: Record<string, unknown>) {
-  if (analytics) {
-    logEvent(analytics, eventName, params);
+  if (analytics && sendEvent) {
+    sendEvent(analytics, eventName, params)
   }
 }
 
@@ -47,26 +57,18 @@ export const AppEvents = {
   videoPlay: (videoId: string, videoTitle: string) =>
     trackEvent('video_play', { video_id: videoId, video_title: videoTitle }),
 
-  videoComplete: (videoId: string) =>
-    trackEvent('video_complete', { video_id: videoId }),
+  videoComplete: (videoId: string) => trackEvent('video_complete', { video_id: videoId }),
 
   // Learning events
-  wordSaved: (word: string) =>
-    trackEvent('word_saved', { word }),
+  wordSaved: (word: string) => trackEvent('word_saved', { word }),
 
-  vocabReview: (count: number) =>
-    trackEvent('vocab_review', { word_count: count }),
+  vocabReview: (count: number) => trackEvent('vocab_review', { word_count: count }),
 
   // User events
-  signIn: (provider: string) =>
-    trackEvent('login', { method: provider }),
+  signIn: (provider: string) => trackEvent('login', { method: provider }),
 
-  signUp: (provider: string) =>
-    trackEvent('sign_up', { method: provider }),
+  signUp: (provider: string) => trackEvent('sign_up', { method: provider }),
 
   // Feature usage
-  featureUsed: (featureName: string) =>
-    trackEvent('feature_used', { feature: featureName }),
-};
-
-export { app, analytics };
+  featureUsed: (featureName: string) => trackEvent('feature_used', { feature: featureName }),
+}

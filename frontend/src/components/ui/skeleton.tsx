@@ -1,24 +1,17 @@
-import { cn } from '@/lib/utils';
+import { cn } from '@/lib/utils'
 
 interface SkeletonProps {
-  className?: string;
+  className?: string
 }
 
 export function Skeleton({ className }: SkeletonProps) {
-  return (
-    <div
-      className={cn(
-        'animate-pulse rounded-md bg-muted',
-        className
-      )}
-    />
-  );
+  return <div className={cn('animate-pulse rounded-md bg-muted', className)} />
 }
 
 // Video page skeleton
 export function VideoPageSkeleton() {
   return (
-    <div className="bg-background">
+    <div className="min-h-[100dvh] bg-muted/20">
       {/* Header skeleton */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-background/95 backdrop-blur">
         <div className="flex h-14 items-center justify-between px-4 sm:px-6">
@@ -28,11 +21,11 @@ export function VideoPageSkeleton() {
       </header>
 
       {/* Main content */}
-      <div className="h-screen pt-14 flex flex-col overflow-hidden">
-        <main className="flex-1 overflow-hidden px-6 sm:px-10 lg:px-20 py-4">
-          <div className="flex flex-col lg:flex-row gap-6 max-w-[1300px] mx-auto justify-center h-full">
+      <div className="pt-14">
+        <main className="px-3 py-3 sm:px-6 sm:py-5 lg:h-[calc(100dvh-3.5rem)] lg:overflow-hidden lg:px-10 xl:px-20">
+          <div className="mx-auto flex h-full max-w-[1300px] flex-col justify-center gap-4 lg:flex-row lg:gap-6">
             {/* Left: Video skeleton */}
-            <div className="flex-1 lg:max-w-[680px] flex flex-col h-full">
+            <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:max-w-[680px]">
               {/* Video player */}
               <Skeleton className="w-full aspect-video rounded-xl" />
 
@@ -55,7 +48,7 @@ export function VideoPageSkeleton() {
             </div>
 
             {/* Right: Panel skeleton */}
-            <div className="w-full lg:w-[450px] shrink-0 bg-background rounded-xl border border-border/30 flex flex-col overflow-hidden">
+            <div className="flex h-[64dvh] min-h-[480px] w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background lg:h-full lg:min-h-0 lg:w-[460px] lg:max-h-[calc(100dvh-6rem)]">
               {/* Tabs */}
               <div className="flex items-center gap-2 border-b border-border/50 px-4 py-3">
                 <Skeleton className="h-6 w-14" />
@@ -79,7 +72,7 @@ export function VideoPageSkeleton() {
         </main>
       </div>
     </div>
-  );
+  )
 }
 
 // Transcript skeleton
@@ -94,7 +87,7 @@ export function TranscriptSkeleton() {
         </div>
       ))}
     </div>
-  );
+  )
 }
 
 // Notes skeleton
@@ -112,5 +105,5 @@ export function NotesSkeleton() {
         </div>
       ))}
     </div>
-  );
+  )
 }

@@ -26,6 +26,8 @@ yarn-error.log*
 
 # Cache
 .cache/
+.wrangler/
+.vercel/
 *.tsbuildinfo
 
 # Temporary files

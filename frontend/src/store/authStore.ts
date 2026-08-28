@@ -1,26 +1,30 @@
-import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import { API_BASE } from '@/api/client';
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { API_BASE } from '@/api/client'
+import { migrateLegacyAuthStorage } from '@/lib/authCallback'
+
+// Run before Zustand hydrates so existing sessions move to tab-scoped storage.
+migrateLegacyAuthStorage()
 
 export interface User {
-  id: string;
-  name: string;
-  email: string;
-  avatar?: string;
-  provider: 'google' | 'github' | 'email';
-  tier: 'free' | 'pro';
+  id: string
+  name: string
+  email: string
+  avatar?: string
+  provider: 'google' | 'github' | 'email'
+  tier: 'free' | 'pro'
 }
 
 interface AuthState {
-  user: User | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (token: string) => Promise<void>;
-  logout: () => void;
-  fetchUser: () => Promise<void>;
-  getToken: () => string | null;
-  isProUser: () => boolean;
+  user: User | null
+  token: string | null
+  isAuthenticated: boolean
+  isLoading: boolean
+  login: (token: string) => Promise<void>
+  logout: () => void
+  fetchUser: () => Promise<void>
+  getToken: () => string | null
+  isProUser: () => boolean
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -32,17 +36,17 @@ export const useAuthStore = create<AuthState>()(
       isLoading: false,
 
       login: async (token: string) => {
-        set({ token, isLoading: true });
+        set({ token, isLoading: true })
 
         try {
           const response = await fetch(`${API_BASE}/auth/me`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
-          });
+          })
 
           if (response.ok) {
-            const userData = await response.json();
+            const userData = await response.json()
             set({
               user: {
                 id: userData.id,
@@ -54,36 +58,36 @@ export const useAuthStore = create<AuthState>()(
               },
               isAuthenticated: true,
               isLoading: false,
-            });
+            })
           } else {
             // Token is invalid
-            set({ token: null, user: null, isAuthenticated: false, isLoading: false });
+            set({ token: null, user: null, isAuthenticated: false, isLoading: false })
           }
         } catch (error) {
-          console.error('Failed to fetch user:', error);
-          set({ token: null, user: null, isAuthenticated: false, isLoading: false });
+          console.error('Failed to fetch user:', error)
+          set({ token: null, user: null, isAuthenticated: false, isLoading: false })
         }
       },
 
       logout: () => {
-        set({ user: null, token: null, isAuthenticated: false });
+        set({ user: null, token: null, isAuthenticated: false })
       },
 
       fetchUser: async () => {
-        const { token } = get();
-        if (!token) return;
+        const { token } = get()
+        if (!token) return
 
-        set({ isLoading: true });
+        set({ isLoading: true })
 
         try {
           const response = await fetch(`${API_BASE}/auth/me`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
-          });
+          })
 
           if (response.ok) {
-            const userData = await response.json();
+            const userData = await response.json()
             set({
               user: {
                 id: userData.id,
@@ -95,14 +99,14 @@ export const useAuthStore = create<AuthState>()(
               },
               isAuthenticated: true,
               isLoading: false,
-            });
+            })
           } else {
             // Token expired or invalid
-            set({ token: null, user: null, isAuthenticated: false, isLoading: false });
+            set({ token: null, user: null, isAuthenticated: false, isLoading: false })
           }
         } catch (error) {
-          console.error('Failed to fetch user:', error);
-          set({ isLoading: false });
+          console.error('Failed to fetch user:', error)
+          set({ isLoading: false })
         }
       },
 
@@ -111,12 +115,14 @@ export const useAuthStore = create<AuthState>()(
       isProUser: () => get().user?.tier === 'pro',
     }),
     {
-      name: 'auth-storage',
+      name: 'auth-session',
+      // Bearer tokens should not survive a closed browser session.
+      storage: createJSONStorage(() => sessionStorage),
       partialize: (state) => ({
         token: state.token,
         user: state.user,
         isAuthenticated: state.isAuthenticated,
       }),
-    }
-  )
-);
+    },
+  ),
+)

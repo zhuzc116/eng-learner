@@ -12,8 +12,6 @@ on:
       - 'shared/**'
   workflow_dispatch:
 
-# Cloudflare Pages handles deployment automatically via Git integration.
-# This workflow runs type checking on push and PR.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -34,4 +32,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Type check
-        run: pnpm --filter frontend tsc --noEmit
+        run: pnpm --filter eng-learner-frontend typecheck
+
+      - name: Unit tests
+        run: pnpm --filter eng-learner-frontend test
+
+      - name: Production build
+        run: pnpm --filter eng-learner-frontend build

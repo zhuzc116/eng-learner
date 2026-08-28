@@ -6,6 +6,10 @@ on:
     paths:
       - 'worker/**'
       - 'shared/**'
+  pull_request:
+    paths:
+      - 'worker/**'
+      - 'shared/**'
   workflow_dispatch:
 
 jobs:
@@ -30,7 +34,11 @@ jobs:
       - name: Type check
         run: pnpm --filter worker typecheck
 
+      - name: Production build
+        run: pnpm --filter worker build
+
       - name: Deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

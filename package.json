@@ -1,12 +1,17 @@
 {
   "name": "eng-learner",
   "private": true,
+  "packageManager": "pnpm@9.15.9",
   "scripts": {
-    "dev:web": "pnpm --filter frontend dev",
+    "dev": "pnpm --parallel --filter eng-learner-frontend --filter worker dev",
+    "dev:web": "pnpm --filter eng-learner-frontend dev",
     "dev:api": "pnpm --filter worker dev",
-    "build:web": "pnpm --filter frontend build",
+    "build": "pnpm build:web && pnpm build:api",
+    "build:web": "pnpm --filter eng-learner-frontend build",
     "build:api": "pnpm --filter worker build",
     "deploy:api": "pnpm --filter worker deploy",
+    "test": "pnpm -r --if-present test",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
     "lint": "pnpm -r lint",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\"",
@@ -17,7 +22,7 @@
     "typescript": "^5.5.0"
   },
   "engines": {
-    "node": ">=18",
-    "pnpm": ">=8"
+    "node": ">=18 <25",
+    "pnpm": ">=9 <10"
   }
 }

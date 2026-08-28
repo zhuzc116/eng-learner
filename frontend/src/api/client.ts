@@ -574,4 +574,252 @@ export async function saveNote(note: NoteData): Promise<NoteResponse> {
     id: 'id' in saved && typeof saved.id === 'string' ? saved.id : noteId,
     created_at:
       'created_at' in saved && typeof saved.created_at === 'string'
-        ? saved.created
+        ? saved.created_at
+        : new Date().toISOString(),
+  })
+}
+
+export async function deleteNote(noteId: string): Promise<void> {
+  const response = await api.delete<ApiResponse<null>>(
+    `/notes/delete/${encodeURIComponent(noteId)}`,
+  )
+  unwrapResponse(response.data, 'Failed to delete note')
+}
+
+// Watch History APIs
+export interface WatchHistoryItem {
+  video_id: string
+  title: string
+  thumbnail: string
+  watched_at: string
+}
+
+export async function getWatchHistory(): Promise<WatchHistoryItem[]> {
+  const response = await api.get<
+    ApiResponse<{ history: WatchHistoryItem[]; total: number }> | { history: WatchHistoryItem[] }
+  >('/history/list')
+  return unwrapResponse(response.data, 'Failed to get watch history').history
+}
+
+export async function addWatchHistory(item: {
+  video_id: string
+  title: string
+  thumbnail: string
+}): Promise<void> {
+  const response = await api.post<ApiResponse<null>>('/history/add', {
+    video_id: item.video_id,
+    title: item.title,
+    thumbnail: item.thumbnail,
+  })
+  unwrapResponse(response.data, 'Failed to add watch history')
+}
+
+export async function deleteWatchHistoryItem(videoId: string): Promise<void> {
+  const response = await api.delete<ApiResponse<null>>(
+    `/history/delete/${encodeURIComponent(videoId)}`,
+  )
+  unwrapResponse(response.data, 'Failed to delete watch history')
+}
+
+export async function clearWatchHistory(): Promise<void> {
+  const response = await api.delete<ApiResponse<null>>('/history/clear')
+  unwrapResponse(response.data, 'Failed to clear watch history')
+}
+
+// Usage / Rate Limiting APIs
+export interface UsageStatus {
+  used: number
+  limit: number
+  remaining: number
+  bonus_quota: number // Bonus quota from invitations
+}
+
+export interface AiChatUsageStatus {
+  used: number
+  limit: number
+  remaining: number
+}
+
+export interface DailyUsageStatus {
+  video_parse: UsageStatus
+  ai_chat: AiChatUsageStatus
+}
+
+export async function getUsageStatus(): Promise<DailyUsageStatus> {
+  const response = await api.get<ApiResponse<DailyUsageStatus>>('/usage/status')
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Failed to get usage status')
+  }
+  return response.data.data
+}
+
+// Invitation / Referral APIs
+export interface InviteCodeResponse {
+  invite_code: string
+  invite_link: string
+}
+
+export interface InviteStatsResponse {
+  invite_count: number
+  bonus_quota: number
+  bonus_per_invite: number
+}
+
+export async function getInviteCode(): Promise<InviteCodeResponse> {
+  const response = await api.get<ApiResponse<InviteCodeResponse>>('/invite/code')
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Failed to get invite code')
+  }
+  const data = response.data.data
+  const inviteLink =
+    data.invite_link ||
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}/?ref=${encodeURIComponent(data.invite_code)}`
+      : `/?ref=${encodeURIComponent(data.invite_code)}`)
+  return { ...data, invite_link: inviteLink }
+}
+
+export async function getInviteStats(): Promise<InviteStatsResponse> {
+  const response = await api.get<ApiResponse<InviteStatsResponse>>('/invite/stats')
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Failed to get invite stats')
+  }
+  return {
+    ...response.data.data,
+    bonus_per_invite: response.data.data.bonus_per_invite ?? 3,
+  }
+}
+
+// Extended parseVideo response with usage info
+export interface ParseVideoResult {
+  videoInfo: VideoInfo
+  usage: { remaining: number }
+}
+
+export async function parseVideoWithUsage(url: string): Promise<ParseVideoResult> {
+  const response = await api.post<ApiResponse<VideoInfo & { usage: { remaining: number } }>>(
+    '/video/parse',
+    { url },
+    {
+      timeout: 120000,
+    },
+  )
+  if (!response.data.success || !response.data.data) {
+    const error = response.data.error || 'Failed to parse video'
+    // Check if it's a rate limit error
+    if (error.includes('Daily limit reached')) {
+      throw new Error('RATE_LIMIT_EXCEEDED')
+    }
+    throw new Error(error)
+  }
+  const { usage, ...videoInfo } = response.data.data
+  return { videoInfo, usage }
+}
+
+// Image Upload API
+export interface UploadResponse {
+  url: string
+  key: string
+}
+
+export interface VideoDownloadResponse {
+  status: 'tunnel' | 'redirect' | 'picker' | 'error' | string
+  url?: string
+  picker?: Array<{ type?: string; url: string }>
+  error?: { code?: string }
+  usage: { remaining: number }
+}
+
+export async function requestVideoDownload(url: string): Promise<VideoDownloadResponse> {
+  try {
+    const response = await api.post<ApiResponse<VideoDownloadResponse>>(
+      '/download',
+      { url },
+      {
+        timeout: 60000,
+      },
+    )
+    return unwrapResponse(response.data, 'Failed to prepare download')
+  } catch (error) {
+    if (axios.isAxiosError(error)) {
+      const message = error.response?.data?.error
+      if (typeof message === 'string') throw new Error(message)
+    }
+    throw error
+  }
+}
+
+export async function uploadImage(file: File): Promise<UploadResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await api.post('/upload/image', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+    timeout: 60000, // 1 minute for upload
+  })
+
+  // Handle both wrapped ({ success, data: { url, key } }) and flat ({ url, key }) responses
+  const body = response.data
+  if (body.data && body.data.url) {
+    return body.data as UploadResponse
+  }
+  return body as UploadResponse
+}
+
+// ─── Email Auth APIs ───
+
+export async function emailRegister(
+  email: string,
+  password: string,
+  name: string,
+  code: string,
+  refCode?: string,
+): Promise<{ token: string }> {
+  const response = await api.post<ApiResponse<{ token: string }>>('/auth/register', {
+    email,
+    password,
+    name,
+    code,
+    ref_code: refCode,
+  })
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Registration failed')
+  }
+  return response.data.data
+}
+
+export async function emailLogin(
+  email: string,
+  password: string,
+): Promise<{ token: string; emailVerified: boolean }> {
+  const response = await api.post<ApiResponse<{ token: string; emailVerified: boolean }>>(
+    '/auth/login',
+    { email, password },
+  )
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Login failed')
+  }
+  return response.data.data
+}
+
+export async function sendVerificationCode(email: string): Promise<void> {
+  const response = await api.post<ApiResponse<null>>('/auth/send-code', { email })
+  if (!response.data.success) {
+    throw new Error(response.data.error || 'Failed to send verification code')
+  }
+}
+
+export async function verifyEmail(email: string, code: string): Promise<{ token: string }> {
+  const response = await api.post<ApiResponse<{ token: string }>>('/auth/verify-email', {
+    email,
+    code,
+  })
+  if (!response.data.success || !response.data.data) {
+    throw new Error(response.data.error || 'Invalid verification code')
+  }
+  return response.data.data
+}
+
+export default api
